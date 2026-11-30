@@ -1299,7 +1299,12 @@ CK_RV ssl3_key_and_mac_derive(STDLL_TokData_t *tokdata,
     // For now, we'll barf if someone asks for an exportable output and asks
     // for more than 128 bits of IV...
     //
-    if (params->bIsExport != FALSE && params->ulIVSizeInBits > 128) {
+    // Likewise, the exportable write keys are the 16 byte MD5 output stored
+    // in fixed 16 byte slots of key_block, so they can not be larger than
+    // 128 bits either.
+    //
+    if (params->bIsExport != FALSE &&
+        (params->ulIVSizeInBits > 128 || params->ulKeySizeInBits > 128)) {
         TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_PARAM_INVALID));
         rc = CKR_MECHANISM_PARAM_INVALID;
         goto error;
