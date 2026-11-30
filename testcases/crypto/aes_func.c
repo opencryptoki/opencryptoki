@@ -2844,6 +2844,71 @@ testcase_cleanup:
     return rc;
 }
 
+/*
+ * CKK_RSA is 0, but an explicitly specified CKA_KEY_TYPE=CKK_RSA must not be
+ * treated as "no key type specified" when generating an AES key.
+ * Tokens that use the common key generation code report
+ * CKR_TEMPLATE_INCONSISTENT, the EP11 token fails with
+ * CKR_ATTRIBUTE_VALUE_INVALID when creating the key object skeleton.
+ * Both are fine.
+ */
+CK_RV do_AESKeyGen_WrongKeyType_Err(void)
+{
+    CK_SLOT_ID slot_id = SLOT_ID;
+    CK_MECHANISM mech = { CKM_AES_KEY_GEN, NULL, 0 };
+    CK_OBJECT_HANDLE h_key = CK_INVALID_HANDLE;
+    CK_KEY_TYPE kt = CKK_RSA;
+    CK_ULONG key_len = 32;
+    CK_ATTRIBUTE keygen_tmpl[] = {
+        { CKA_KEY_TYPE, &kt, sizeof(kt) },
+        { CKA_VALUE_LEN, &key_len, sizeof(key_len) }
+    };
+    CK_RV rc = CKR_OK;
+    CK_SESSION_HANDLE session = CK_INVALID_HANDLE;
+    CK_FLAGS flags;
+    CK_BYTE user_pin[PKCS11_MAX_PIN_LEN];
+    CK_ULONG user_pin_len;
+
+    testsuite_begin("CKM_AES_KEY_GEN with CKA_KEY_TYPE=CKK_RSA.");
+    testcase_rw_session();
+    testcase_user_login();
+
+    if (!mech_supported(slot_id, CKM_AES_KEY_GEN)) {
+        testsuite_skip(1, "Slot %u doesn't support CKM_AES_KEY_GEN",
+                       (unsigned int) slot_id);
+        goto testcase_cleanup;
+    }
+
+    testcase_begin("CKM_AES_KEY_GEN with CKA_KEY_TYPE=CKK_RSA");
+
+    rc = funcs->C_GenerateKey(session, &mech, keygen_tmpl,
+                              sizeof(keygen_tmpl) / sizeof(CK_ATTRIBUTE),
+                              &h_key);
+    if (is_rejected_by_policy(rc, session)) {
+        testcase_skip("AES key generation is not allowed by policy");
+        rc = CKR_OK;
+        goto testcase_cleanup;
+    }
+
+    testcase_new_assertion();
+    if (rc != CKR_TEMPLATE_INCONSISTENT && rc != CKR_ATTRIBUTE_VALUE_INVALID) {
+        testcase_fail("C_GenerateKey rc=%s, expected %s or %s", p11_get_ckr(rc),
+                      p11_get_ckr(CKR_TEMPLATE_INCONSISTENT),
+                      p11_get_ckr(CKR_ATTRIBUTE_VALUE_INVALID));
+        if (rc == CKR_OK)
+            funcs->C_DestroyObject(session, h_key);
+    } else {
+        testcase_pass("Key type CKK_RSA was rejected for AES key generation");
+    }
+
+    rc = CKR_OK;
+
+testcase_cleanup:
+    testcase_close_session();
+
+    return rc;
+}
+
 CK_RV do_SignVerifyMAC(struct published_mac_test_suite_info *tsuite)
 {
     unsigned int i;
@@ -3437,6 +3502,10 @@ CK_RV aes_funcs(void)
     }
 
     rv = do_KWP_CorruptedData_Err();
+    if (rv != CKR_OK && (!no_stop))
+        return rv;
+
+    rv = do_AESKeyGen_WrongKeyType_Err();
     if (rv != CKR_OK && (!no_stop))
         return rv;
 
