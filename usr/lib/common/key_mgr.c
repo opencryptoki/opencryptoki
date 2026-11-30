@@ -241,6 +241,7 @@ CK_RV key_mgr_generate_key(STDLL_TokData_t *tokdata,
     CK_ULONG keyclass, subclass = 0;
     CK_KEY_TYPE keytype1, keytype2;
     CK_ULONG mode, check;
+    CK_BBOOL keytype_given;
     CK_RV rc;
 
     if (!sess || !mech || !handle) {
@@ -297,10 +298,11 @@ CK_RV key_mgr_generate_key(STDLL_TokData_t *tokdata,
         TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_VALUE_INVALID));
         return CKR_ATTRIBUTE_VALUE_INVALID;
     }
+    keytype_given = (rc == CKR_OK);
 
     switch (mech->mechanism) {
     case CKM_DES_KEY_GEN:
-        if (subclass != 0 && subclass != CKK_DES) {
+        if (keytype_given && subclass != CKK_DES) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -308,7 +310,7 @@ CK_RV key_mgr_generate_key(STDLL_TokData_t *tokdata,
         subclass = CKK_DES;
         break;
     case CKM_DES3_KEY_GEN:
-        if (subclass != 0 && subclass != CKK_DES3) {
+        if (keytype_given && subclass != CKK_DES3) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -316,7 +318,7 @@ CK_RV key_mgr_generate_key(STDLL_TokData_t *tokdata,
         subclass = CKK_DES3;
         break;
     case CKM_SSL3_PRE_MASTER_KEY_GEN:
-        if (subclass != 0 && subclass != CKK_GENERIC_SECRET) {
+        if (keytype_given && subclass != CKK_GENERIC_SECRET) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -329,7 +331,7 @@ CK_RV key_mgr_generate_key(STDLL_TokData_t *tokdata,
         subclass = CKK_GENERIC_SECRET;
         break;
     case CKM_AES_KEY_GEN:
-        if (subclass != 0 && subclass != CKK_AES) {
+        if (keytype_given && subclass != CKK_AES) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -337,7 +339,7 @@ CK_RV key_mgr_generate_key(STDLL_TokData_t *tokdata,
         subclass = CKK_AES;
         break;
     case CKM_AES_XTS_KEY_GEN:
-            if (subclass != 0 && subclass != CKK_AES_XTS) {
+            if (keytype_given && subclass != CKK_AES_XTS) {
                 TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
                 return CKR_TEMPLATE_INCONSISTENT;
             }
@@ -345,7 +347,7 @@ CK_RV key_mgr_generate_key(STDLL_TokData_t *tokdata,
             subclass = CKK_AES_XTS;
             break;
     case CKM_GENERIC_SECRET_KEY_GEN:
-        if (subclass != 0 && subclass != CKK_GENERIC_SECRET) {
+        if (keytype_given && subclass != CKK_GENERIC_SECRET) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -369,7 +371,7 @@ CK_RV key_mgr_generate_key(STDLL_TokData_t *tokdata,
             return rc;
         }
 
-        if (subclass != 0 && subclass != keytype1) {
+        if (keytype_given && subclass != keytype1) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -518,6 +520,7 @@ CK_RV key_mgr_generate_key_pair(STDLL_TokData_t *tokdata,
     CK_ULONG keyclass, subclass = 0;
     CK_BYTE *spki = NULL;
     CK_ULONG temp, spki_length = 0;
+    CK_BBOOL publ_type_given, priv_type_given;
     CK_ULONG mode;
     int policy_check;
     CK_RV rc;
@@ -579,6 +582,7 @@ CK_RV key_mgr_generate_key_pair(STDLL_TokData_t *tokdata,
         TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_VALUE_INVALID));
         return CKR_ATTRIBUTE_VALUE_INVALID;
     }
+    publ_type_given = (rc == CKR_OK);
 
     rc = get_ulong_attribute_by_type(priv_tmpl, priv_count, CKA_CLASS,
                                      &keyclass);
@@ -597,14 +601,19 @@ CK_RV key_mgr_generate_key_pair(STDLL_TokData_t *tokdata,
         TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_VALUE_INVALID));
         return CKR_ATTRIBUTE_VALUE_INVALID;
     }
-    if (rc == CKR_OK && temp != subclass) {
+    priv_type_given = (rc == CKR_OK);
+    if (publ_type_given && priv_type_given && temp != subclass) {
         TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
         return CKR_TEMPLATE_INCONSISTENT;
+    }
+    if (!publ_type_given && priv_type_given) {
+        subclass = temp;
+        publ_type_given = TRUE;
     }
 
     switch (mech->mechanism) {
     case CKM_RSA_PKCS_KEY_PAIR_GEN:
-        if (subclass != 0 && subclass != CKK_RSA) {
+        if (publ_type_given && subclass != CKK_RSA) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -612,7 +621,7 @@ CK_RV key_mgr_generate_key_pair(STDLL_TokData_t *tokdata,
         subclass = CKK_RSA;
         break;
     case CKM_EC_KEY_PAIR_GEN:
-        if (subclass != 0 && subclass != CKK_EC) {
+        if (publ_type_given && subclass != CKK_EC) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -620,7 +629,7 @@ CK_RV key_mgr_generate_key_pair(STDLL_TokData_t *tokdata,
         subclass = CKK_EC;
         break;
     case CKM_EC_EDWARDS_KEY_PAIR_GEN:
-        if (subclass != 0 && subclass != CKK_EC_EDWARDS) {
+        if (publ_type_given && subclass != CKK_EC_EDWARDS) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -628,7 +637,7 @@ CK_RV key_mgr_generate_key_pair(STDLL_TokData_t *tokdata,
         subclass = CKK_EC_EDWARDS;
         break;
     case CKM_EC_MONTGOMERY_KEY_PAIR_GEN:
-        if (subclass != 0 && subclass != CKK_EC_MONTGOMERY) {
+        if (publ_type_given && subclass != CKK_EC_MONTGOMERY) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -637,7 +646,7 @@ CK_RV key_mgr_generate_key_pair(STDLL_TokData_t *tokdata,
         break;
 #if !(NODSA)
     case CKM_DSA_KEY_PAIR_GEN:
-        if (subclass != 0 && subclass != CKK_DSA) {
+        if (publ_type_given && subclass != CKK_DSA) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -647,7 +656,7 @@ CK_RV key_mgr_generate_key_pair(STDLL_TokData_t *tokdata,
 /* Begin code contributed by Corrent corp. */
 #if !(NODH)
     case CKM_DH_PKCS_KEY_PAIR_GEN:
-        if (subclass != 0 && subclass != CKK_DH) {
+        if (publ_type_given && subclass != CKK_DH) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
@@ -656,42 +665,42 @@ CK_RV key_mgr_generate_key_pair(STDLL_TokData_t *tokdata,
 #endif
 /* End  code contributed by Corrent corp. */
     case CKM_IBM_DILITHIUM:
-        if (subclass != 0 && subclass != CKK_IBM_PQC_DILITHIUM) {
+        if (publ_type_given && subclass != CKK_IBM_PQC_DILITHIUM) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
         subclass = CKK_IBM_DILITHIUM;
         break;
     case CKM_IBM_ML_DSA_KEY_PAIR_GEN:
-        if (subclass != 0 && subclass != CKK_IBM_ML_DSA) {
+        if (publ_type_given && subclass != CKK_IBM_ML_DSA) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
         subclass = CKK_IBM_ML_DSA;
         break;
     case CKM_IBM_KYBER:
-        if (subclass != 0 && subclass != CKK_IBM_PQC_KYBER) {
+        if (publ_type_given && subclass != CKK_IBM_PQC_KYBER) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
         subclass = CKK_IBM_KYBER;
         break;
     case CKM_IBM_ML_KEM_KEY_PAIR_GEN:
-        if (subclass != 0 && subclass != CKK_IBM_ML_KEM) {
+        if (publ_type_given && subclass != CKK_IBM_ML_KEM) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
         subclass = CKK_IBM_ML_KEM;
         break;
     case CKM_ML_DSA_KEY_PAIR_GEN:
-        if (subclass != 0 && subclass != CKK_ML_DSA) {
+        if (publ_type_given && subclass != CKK_ML_DSA) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }
         subclass = CKK_ML_DSA;
         break;
     case CKM_ML_KEM_KEY_PAIR_GEN:
-        if (subclass != 0 && subclass != CKK_ML_KEM) {
+        if (publ_type_given && subclass != CKK_ML_KEM) {
             TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCONSISTENT));
             return CKR_TEMPLATE_INCONSISTENT;
         }

@@ -202,6 +202,7 @@ CK_RV ibm_ml_kem_derive(STDLL_TokData_t *tokdata, SESSION *sess,
     OBJECT *derived_key_obj = NULL;
     CK_ULONG  allowed_keysize = 0;
     CK_ULONG derived_keytype = 0, derived_keylen = 0;
+    CK_BBOOL keytype_given;
     CK_ULONG base_key_class, base_key_type;
     CK_RV rc;
 
@@ -240,6 +241,7 @@ CK_RV ibm_ml_kem_derive(STDLL_TokData_t *tokdata, SESSION *sess,
         TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_VALUE_INVALID));
         return rc;
     }
+    keytype_given = (rc == CKR_OK);
 
     /*
      * - no key length and no key type: CKR_TEMPLATE_INCOMPLETE
@@ -249,12 +251,12 @@ CK_RV ibm_ml_kem_derive(STDLL_TokData_t *tokdata, SESSION *sess,
      * - key length and key type specified: length must be compatible with key
      *                                      type, otherwise error.
      */
-    if (derived_keytype == 0 && derived_keylen == 0) {
+    if (!keytype_given && derived_keylen == 0) {
         TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCOMPLETE));
         return CKR_TEMPLATE_INCOMPLETE;
     }
 
-    if (derived_keytype == 0)
+    if (!keytype_given)
         derived_keytype = CKK_GENERIC_SECRET;
 
     switch (derived_keytype) {
@@ -970,6 +972,7 @@ static CK_RV ml_kem_get_key_type_key_len(CK_ATTRIBUTE *pTemplate,
                                          CK_ULONG *key_len)
 {
     CK_ULONG allowed_keylen;
+    CK_BBOOL keytype_given;
     CK_RV rc;
 
     *key_len = 0;
@@ -987,6 +990,7 @@ static CK_RV ml_kem_get_key_type_key_len(CK_ATTRIBUTE *pTemplate,
         TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_VALUE_INVALID));
         return rc;
     }
+    keytype_given = (rc == CKR_OK);
 
     /*
      * - no key length and no key type: CKR_TEMPLATE_INCOMPLETE
@@ -996,12 +1000,12 @@ static CK_RV ml_kem_get_key_type_key_len(CK_ATTRIBUTE *pTemplate,
      * - key length and key type specified: length must be compatible with key
      *                                      type, otherwise error.
      */
-    if (*key_type == 0 && *key_len == 0) {
+    if (!keytype_given && *key_len == 0) {
         TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCOMPLETE));
         return CKR_TEMPLATE_INCOMPLETE;
     }
 
-    if (*key_type == 0)
+    if (!keytype_given)
         *key_type = CKK_GENERIC_SECRET;
 
     switch (*key_type) {
