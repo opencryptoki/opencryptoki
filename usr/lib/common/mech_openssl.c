@@ -1120,6 +1120,20 @@ done:
     return rc;
 }
 
+/*
+ * Defense in depth: the RSA wrappers below use stack buffers of
+ * MAX_RSA_KEYLEN bytes, so never let the modulus length exceed that.
+ */
+static CK_RV openssl_rsa_check_modulus_bytes(CK_ULONG modulus_bytes)
+{
+    if (modulus_bytes == 0 || modulus_bytes > MAX_RSA_KEYLEN) {
+        TRACE_ERROR("%s\n", ock_err(ERR_KEY_SIZE_RANGE));
+        return CKR_KEY_SIZE_RANGE;
+    }
+
+    return CKR_OK;
+}
+
 CK_RV openssl_specific_rsa_pkcs_encrypt(STDLL_TokData_t *tokdata,
                                         CK_BYTE *in_data, CK_ULONG in_data_len,
                                         CK_BYTE *out_data,
@@ -1140,6 +1154,9 @@ CK_RV openssl_specific_rsa_pkcs_encrypt(STDLL_TokData_t *tokdata,
         return rc;
     }
     modulus_bytes = attr->ulValueLen;
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        return rc;
 
     rc = rsa_format_block(tokdata, in_data, in_data_len, clear,
                           modulus_bytes, PKCS_BT_2);
@@ -1174,6 +1191,9 @@ CK_RV openssl_specific_rsa_pkcs_decrypt(STDLL_TokData_t *tokdata,
     unsigned char kdk[SHA256_HASH_SIZE] = { 0 };
 
     modulus_bytes = in_data_len;
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        return rc;
 
     rc = rsa_decrypt_func(tokdata, in_data, modulus_bytes, out, key_obj);
     if (rc != CKR_OK) {
@@ -1219,6 +1239,10 @@ CK_RV openssl_specific_rsa_pkcs_sign(STDLL_TokData_t *tokdata, SESSION *sess,
         return rc;
     }
     modulus_bytes = attr->ulValueLen;
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        return rc;
+
     rc = rsa_format_block(tokdata, in_data, in_data_len, data,
                           modulus_bytes, PKCS_BT_1);
     if (rc != CKR_OK) {
@@ -1261,6 +1285,9 @@ CK_RV openssl_specific_rsa_pkcs_verify(STDLL_TokData_t *tokdata, SESSION *sess,
     } else {
         modulus_bytes = attr->ulValueLen;
     }
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        return rc;
 
     // verifying is a public key operation --> encrypt
     //
@@ -1326,6 +1353,9 @@ CK_RV openssl_specific_rsa_pkcs_verify_recover(STDLL_TokData_t *tokdata,
     } else {
         modulus_bytes = attr->ulValueLen;
     }
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        return rc;
 
     // verifying is a public key operation --> encrypt
     //
@@ -1466,6 +1496,10 @@ CK_RV openssl_specific_rsa_pss_verify(STDLL_TokData_t *tokdata, SESSION *sess,
         return rc;
     }
 
+    rc = openssl_rsa_check_modulus_bytes(sig_len);
+    if (rc != CKR_OK)
+        goto done;
+
     /* verify is a public key operation ... encrypt */
     rc = rsa_encrypt_func(tokdata, signature, sig_len, out, key_obj);
     if (rc != CKR_OK) {
@@ -1523,6 +1557,9 @@ CK_RV openssl_specific_rsa_x509_encrypt(STDLL_TokData_t *tokdata,
     }
 
     modulus_bytes = attr->ulValueLen;
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        goto done;
 
     // prepad with zeros
     //
@@ -1563,6 +1600,9 @@ CK_RV openssl_specific_rsa_x509_decrypt(STDLL_TokData_t *tokdata,
     }
 
     modulus_bytes = attr->ulValueLen;
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        goto done;
 
     rc = rsa_decrypt_func(tokdata, in_data, modulus_bytes, out, key_obj);
     if (rc == CKR_OK) {
@@ -1596,6 +1636,9 @@ CK_RV openssl_specific_rsa_x509_sign(STDLL_TokData_t *tokdata, CK_BYTE *in_data,
     } else {
         modulus_bytes = attr->ulValueLen;
     }
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        return rc;
 
     // prepad with zeros
     //
@@ -1645,6 +1688,9 @@ CK_RV openssl_specific_rsa_x509_verify(STDLL_TokData_t *tokdata,
     } else {
         modulus_bytes = attr->ulValueLen;
     }
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        return rc;
 
     rc = rsa_encrypt_func(tokdata, signature, modulus_bytes, out, key_obj);
     if (rc == CKR_OK) {
@@ -1714,6 +1760,9 @@ CK_RV openssl_specific_rsa_x509_verify_recover(STDLL_TokData_t *tokdata,
     } else {
         modulus_bytes = attr->ulValueLen;
     }
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        return rc;
 
     rc = rsa_encrypt_func(tokdata, signature, modulus_bytes, out, key_obj);
     if (rc == CKR_OK) {
@@ -1763,6 +1812,9 @@ CK_RV openssl_specific_rsa_oaep_encrypt(STDLL_TokData_t *tokdata,
     }
 
     modulus_bytes = attr->ulValueLen;
+    rc = openssl_rsa_check_modulus_bytes(modulus_bytes);
+    if (rc != CKR_OK)
+        goto done;
 
     /* pkcs1v2.2, section 7.1.1 Step 2:
      * EME-OAEP encoding.

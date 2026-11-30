@@ -2482,6 +2482,10 @@ CK_RV rsa_publ_validate_attribute(STDLL_TokData_t *tokdata, TEMPLATE *tmpl,
     case CKA_MODULUS:
         if (mode == MODE_CREATE || mode == MODE_EXTRACT) {
             p11_attribute_trim(attr);
+            if (attr->ulValueLen > MAX_RSA_KEYLEN) {
+                TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_VALUE_INVALID));
+                return CKR_ATTRIBUTE_VALUE_INVALID;
+            }
             return CKR_OK;
         }
         TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_READ_ONLY));
@@ -2692,6 +2696,11 @@ CK_RV rsa_priv_validate_attribute(STDLL_TokData_t *tokdata, TEMPLATE *tmpl,
     case CKA_PRIVATE_EXPONENT:
         if (mode == MODE_CREATE) {
             p11_attribute_trim(attr);
+            if (attr->type == CKA_MODULUS &&
+                attr->ulValueLen > MAX_RSA_KEYLEN) {
+                TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_VALUE_INVALID));
+                return CKR_ATTRIBUTE_VALUE_INVALID;
+            }
             return CKR_OK;
         }
         TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_READ_ONLY));
@@ -2867,6 +2876,12 @@ CK_RV rsa_priv_unwrap(TEMPLATE *tmpl, CK_BYTE *data, CK_ULONG total_length)
     p11_attribute_trim(exponent2);
     p11_attribute_trim(coeff);
 
+    if (modulus->ulValueLen > MAX_RSA_KEYLEN) {
+        TRACE_ERROR("%s\n", ock_err(ERR_WRAPPED_KEY_INVALID));
+        rc = CKR_WRAPPED_KEY_INVALID;
+        goto error;
+    }
+
     rc = template_update_attribute(tmpl, modulus);
     if (rc != CKR_OK) {
         TRACE_DEVEL("template_update_attribute failed.\n");
@@ -2958,6 +2973,11 @@ CK_RV rsa_priv_unwrap_get_data(TEMPLATE *tmpl,
 
     p11_attribute_trim(modulus);
     p11_attribute_trim(publ_exp);
+    if (modulus->ulValueLen > MAX_RSA_KEYLEN) {
+        TRACE_ERROR("%s\n", ock_err(ERR_WRAPPED_KEY_INVALID));
+        rc = CKR_WRAPPED_KEY_INVALID;
+        goto error;
+    }
     mod_bits = modulus->ulValueLen * 8;
 
     if (is_public) {
