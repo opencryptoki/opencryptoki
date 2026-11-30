@@ -1096,7 +1096,7 @@ CK_RV ecdh_pkcs_derive(STDLL_TokData_t *tokdata, SESSION *sess,
     OBJECT *temp_obj = NULL;
     CK_ECDH1_DERIVE_PARAMS *pParms;
     CK_BYTE z_value[MAX_ECDH_SHARED_SECRET_SIZE];
-    CK_ULONG z_len = 0, kdf_digest_len;
+    CK_ULONG z_len = sizeof(z_value), kdf_digest_len;
     CK_MECHANISM_TYPE digest_mech;
     CK_BYTE *derived_key = NULL;
     CK_ULONG derived_key_len;
