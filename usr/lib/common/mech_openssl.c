@@ -3531,6 +3531,13 @@ CK_RV openssl_specific_ecdh_pkcs_derive(STDLL_TokData_t *tokdata,
         rc = CKR_CURVE_NOT_SUPPORTED;
         goto out;
     }
+
+    if ((CK_ULONG)len > *secret_value_len) {
+        TRACE_ERROR("%s\n", ock_err(ERR_BUFFER_TOO_SMALL));
+        rc = CKR_BUFFER_TOO_SMALL;
+        goto out;
+    }
+
     secret_len = len;
     if (EVP_PKEY_derive(ctx, secret_value, &secret_len) <= 0) {
         TRACE_DEVEL("ECDH_compute_key failed\n");
@@ -8676,7 +8683,7 @@ static CK_RV openssl_specific_pqc_kem_with_ecdh(STDLL_TokData_t *tokdata,
     CK_BBOOL encapsulate = TRUE;
     OBJECT *ec_key_object = NULL;
     CK_BYTE ecdh_secret_z[MAX_ECDH_SHARED_SECRET_SIZE];
-    CK_ULONG ecdh_secret_z_len = 0;
+    CK_ULONG ecdh_secret_z_len = sizeof(ecdh_secret_z);
     CK_MECHANISM_TYPE digest_mech;
     CK_ULONG kdf_digest_len;
     CK_ULONG kem_secret_t_len = 0;
