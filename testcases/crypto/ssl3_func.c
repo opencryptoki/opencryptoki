@@ -629,6 +629,45 @@ CK_RV do_SSL3_MultipleKeysDerive(CK_SESSION_HANDLE session)
     if (funcs->C_DestroyObject(session, param_out.hServerKey))
         testcase_error("C_DestroyObject rc=%s", p11_get_ckr(rc));
 
+    /*
+     * Export write keys are limited to 128 bits. Larger sizes must be
+     * rejected, otherwise key material beyond the export slots of the
+     * internal key block would be read.
+     */
+    params.bIsExport = TRUE;
+    params.ulKeySizeInBits = 256;
+    key_len = 32;
+    param_out.hClientMacSecret = CK_INVALID_HANDLE;
+    param_out.hServerMacSecret = CK_INVALID_HANDLE;
+    param_out.hClientKey = CK_INVALID_HANDLE;
+    param_out.hServerKey = CK_INVALID_HANDLE;
+
+    testcase_new_assertion();
+    rc = funcs->C_DeriveKey(session, &mech, h_pm_secret, complete_tmpl,
+                            sizeof(complete_tmpl) / sizeof(*complete_tmpl),
+                            NULL);
+    if (rc != CKR_MECHANISM_PARAM_INVALID) {
+        if (is_rejected_by_policy(rc, session)) {
+            testcase_skip("key derivation is not allowed by policy");
+            rc = CKR_OK;
+            goto done;
+        }
+        if (rc == CKR_OK) {
+            /* Unexpected success, do not leak the derived keys */
+            funcs->C_DestroyObject(session, param_out.hClientMacSecret);
+            funcs->C_DestroyObject(session, param_out.hServerMacSecret);
+            funcs->C_DestroyObject(session, param_out.hClientKey);
+            funcs->C_DestroyObject(session, param_out.hServerKey);
+        }
+        testcase_fail("C_DeriveKey() with oversized export key size "
+                      "rc= %s, expected CKR_MECHANISM_PARAM_INVALID",
+                      p11_get_ckr(rc));
+        goto done;
+    } else {
+        testcase_pass("Oversized export key size was rejected.");
+        rc = CKR_OK;
+    }
+
 done:
     if (funcs->C_DestroyObject(session, h_pm_secret) != CKR_OK)
         testcase_error("C_DestroyObject() failed");
