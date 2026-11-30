@@ -1011,6 +1011,26 @@ static CK_RV ssl3_md5_only(STDLL_TokData_t *tokdata,
     return rc;
 }
 
+/*
+ * SSL 3.0 / TLS client and server random values are always 32 bytes long.
+ * Reject anything else so that caller supplied lengths can never make the
+ * digest code read beyond the caller supplied buffers.
+ */
+#define SSL3_RANDOM_SIZE        32
+
+static CK_RV ssl3_check_random_data(const CK_SSL3_RANDOM_DATA *random_data)
+{
+    if (random_data->pClientRandom == NULL ||
+        random_data->pServerRandom == NULL ||
+        random_data->ulClientRandomLen != SSL3_RANDOM_SIZE ||
+        random_data->ulServerRandomLen != SSL3_RANDOM_SIZE) {
+        TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_PARAM_INVALID));
+        return CKR_MECHANISM_PARAM_INVALID;
+    }
+
+    return CKR_OK;
+}
+
 //
 //
 CK_RV ssl3_master_key_derive(STDLL_TokData_t *tokdata,
@@ -1041,7 +1061,16 @@ CK_RV ssl3_master_key_derive(STDLL_TokData_t *tokdata,
         TRACE_ERROR("%s received bad argument(s)\n", __func__);
         return CKR_FUNCTION_FAILED;
     }
+    if (mech->pParameter == NULL ||
+        mech->ulParameterLen != sizeof(CK_SSL3_MASTER_KEY_DERIVE_PARAMS)) {
+        TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_PARAM_INVALID));
+        return CKR_MECHANISM_PARAM_INVALID;
+    }
     params = (CK_SSL3_MASTER_KEY_DERIVE_PARAMS *) mech->pParameter;
+
+    rc = ssl3_check_random_data(&params->RandomInfo);
+    if (rc != CKR_OK)
+        return rc;
 
     rc = template_attribute_get_non_empty(base_key_obj->template, CKA_VALUE,
                                           &attr);
@@ -1274,7 +1303,21 @@ CK_RV ssl3_key_and_mac_derive(STDLL_TokData_t *tokdata,
         TRACE_ERROR("%s received bad argument(s)\n", __func__);
         return CKR_FUNCTION_FAILED;
     }
+    if (mech->pParameter == NULL ||
+        mech->ulParameterLen != sizeof(CK_SSL3_KEY_MAT_PARAMS)) {
+        TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_PARAM_INVALID));
+        return CKR_MECHANISM_PARAM_INVALID;
+    }
     params = (CK_SSL3_KEY_MAT_PARAMS *) mech->pParameter;
+
+    if (params->pReturnedKeyMaterial == NULL) {
+        TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_PARAM_INVALID));
+        return CKR_MECHANISM_PARAM_INVALID;
+    }
+
+    rc = ssl3_check_random_data(&params->RandomInfo);
+    if (rc != CKR_OK)
+        return rc;
 
     rc = template_attribute_get_non_empty(base_key_obj->template, CKA_VALUE,
                                           &attr);
