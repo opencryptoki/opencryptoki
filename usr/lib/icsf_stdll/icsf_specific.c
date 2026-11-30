@@ -6496,6 +6496,57 @@ static CK_RV icsf_ecdh_fixup_public_data(LDAP *ld,
 }
 
 /*
+ * Validate the mechanism parameters of the SSL/TLS derive mechanisms before
+ * they are dereferenced. The client and server random values are always
+ * 32 bytes long.
+ */
+static CK_RV icsf_check_ssl_derive_params(CK_MECHANISM_PTR mech)
+{
+    CK_SSL3_RANDOM_DATA *random_data;
+    CK_SSL3_KEY_MAT_PARAMS *km_params;
+
+    switch (mech->mechanism) {
+    case CKM_SSL3_MASTER_KEY_DERIVE:
+        if (mech->pParameter == NULL ||
+            mech->ulParameterLen !=
+                            sizeof(CK_SSL3_MASTER_KEY_DERIVE_PARAMS))
+            goto invalid;
+        random_data = &((CK_SSL3_MASTER_KEY_DERIVE_PARAMS *)
+                                            mech->pParameter)->RandomInfo;
+        break;
+    case CKM_SSL3_KEY_AND_MAC_DERIVE:
+    case CKM_TLS_KEY_AND_MAC_DERIVE:
+        if (mech->pParameter == NULL ||
+            mech->ulParameterLen != sizeof(CK_SSL3_KEY_MAT_PARAMS))
+            goto invalid;
+        km_params = (CK_SSL3_KEY_MAT_PARAMS *) mech->pParameter;
+        if (km_params->pReturnedKeyMaterial == NULL)
+            goto invalid;
+        /* Export write keys and IVs are limited to 128 bits */
+        if (km_params->bIsExport != FALSE &&
+            (km_params->ulIVSizeInBits > 128 ||
+             km_params->ulKeySizeInBits > 128))
+            goto invalid;
+        random_data = &km_params->RandomInfo;
+        break;
+    default:
+        return CKR_OK;
+    }
+
+    if (random_data->pClientRandom == NULL ||
+        random_data->pServerRandom == NULL ||
+        random_data->ulClientRandomLen != 32 ||
+        random_data->ulServerRandomLen != 32)
+        goto invalid;
+
+    return CKR_OK;
+
+invalid:
+    TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_PARAM_INVALID));
+    return CKR_MECHANISM_PARAM_INVALID;
+}
+
+/*
  * Derive a key from a base key, creating a new key object.
  */
 CK_RV icsftok_derive_key(STDLL_TokData_t * tokdata, SESSION * session,
@@ -6524,6 +6575,10 @@ CK_RV icsftok_derive_key(STDLL_TokData_t * tokdata, SESSION * session,
     int multiple = 0;
     struct icsf_object_mapping *mappings[4] = { NULL, };
     CK_OBJECT_HANDLE *keys[4] = { NULL, };
+
+    rc = icsf_check_ssl_derive_params(mech);
+    if (rc != CKR_OK)
+        return rc;
 
     /* Check type of derivation */
     if (mech->mechanism == CKM_SSL3_KEY_AND_MAC_DERIVE ||
