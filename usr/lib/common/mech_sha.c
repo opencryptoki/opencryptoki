@@ -568,6 +568,7 @@ CK_RV ckm_sha_derive(STDLL_TokData_t *tokdata, SESSION *sess,
     CK_MECHANISM digest_mech;
     CK_ULONG hsize = 0, allowed_keysize = 0, i;
     CK_ULONG derived_keytype = 0, derived_keylen = 0;
+    CK_BBOOL keytype_given;
     CK_ATTRIBUTE *base_key_value;
     CK_ATTRIBUTE *value_attr, *vallen_attr = NULL;
     CK_ULONG base_key_class, base_key_type;
@@ -602,6 +603,7 @@ CK_RV ckm_sha_derive(STDLL_TokData_t *tokdata, SESSION *sess,
         TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_VALUE_INVALID));
         return rc;
     }
+    keytype_given = (rc == CKR_OK);
 
     /*
      * According to PKCS#11:
@@ -613,7 +615,7 @@ CK_RV ckm_sha_derive(STDLL_TokData_t *tokdata, SESSION *sess,
      *                                      type, otherwise error.
      * - key length must always be less or equal to the digest size.
      */
-    if (derived_keytype == 0)
+    if (!keytype_given)
         derived_keytype = CKK_GENERIC_SECRET;
 
     switch (derived_keytype) {
@@ -887,6 +889,7 @@ CK_RV ckm_shake_derive(STDLL_TokData_t *tokdata, SESSION *sess,
     OBJECT *derived_key_obj = NULL;
     CK_ULONG  allowed_keysize = 0;
     CK_ULONG derived_keytype = 0, derived_keylen = 0;
+    CK_BBOOL keytype_given;
     CK_ULONG base_key_class, base_key_type;
     CK_RV rc;
 
@@ -908,6 +911,7 @@ CK_RV ckm_shake_derive(STDLL_TokData_t *tokdata, SESSION *sess,
         TRACE_ERROR("%s\n", ock_err(ERR_ATTRIBUTE_VALUE_INVALID));
         return rc;
     }
+    keytype_given = (rc == CKR_OK);
 
     /*
      * According to PKCS#11:
@@ -918,12 +922,12 @@ CK_RV ckm_shake_derive(STDLL_TokData_t *tokdata, SESSION *sess,
      * - key length and key type specified: length must be compatible with key
      *                                      type, otherwise error.
      */
-    if (derived_keytype == 0 && derived_keylen == 0) {
+    if (!keytype_given && derived_keylen == 0) {
         TRACE_ERROR("%s\n", ock_err(ERR_TEMPLATE_INCOMPLETE));
         return CKR_TEMPLATE_INCOMPLETE;
     }
 
-    if (derived_keytype == 0)
+    if (!keytype_given)
         derived_keytype = CKK_GENERIC_SECRET;
 
     switch (derived_keytype) {
