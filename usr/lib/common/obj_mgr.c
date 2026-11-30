@@ -1823,6 +1823,13 @@ CK_RV object_mgr_del_from_shm(OBJECT *obj, LW_SHM_TYPE *global_shm)
 
     priv = object_is_private(obj);
 
+    /* The counts in SHM are not trusted, refuse to work with corrupted ones */
+    if (global_shm->num_priv_tok_obj > MAX_TOK_OBJS ||
+        global_shm->num_publ_tok_obj > MAX_TOK_OBJS) {
+        TRACE_ERROR("Number of token objects in SHM exceeds the maximum\n");
+        return CKR_FUNCTION_FAILED;
+    }
+
     if (priv) {
         if (global_shm->num_priv_tok_obj == 0) {
             TRACE_DEVEL("%s\n", ock_err(ERR_OBJECT_HANDLE_INVALID));
@@ -1856,17 +1863,13 @@ CK_RV object_mgr_del_from_shm(OBJECT *obj, LW_SHM_TYPE *global_shm)
             memmove((char *) &global_shm->priv_tok_objs[index],
                     (char *) &global_shm->priv_tok_objs[index + 1],
                     sizeof(TOK_OBJ_ENTRY) * count);
-            // We need to zero out the last entry... Since the memcopy
-            // does not zero it out...
-            memset((char *) &global_shm->
-                   priv_tok_objs[global_shm->num_priv_tok_obj + 1], 0,
-                   sizeof(TOK_OBJ_ENTRY));
-        } else {
-            // We are deleting the last element which is in num_priv_tok_obj
-            memset((char *) &global_shm->
-                   priv_tok_objs[global_shm->num_priv_tok_obj], 0,
-                   sizeof(TOK_OBJ_ENTRY));
         }
+        // The last entry, which is now in num_priv_tok_obj, is either the
+        // deleted one or a stale copy left over by the memmove above. Zero it
+        // out. Do not touch the entry behind it, it may be outside the array.
+        memset((char *) &global_shm->
+               priv_tok_objs[global_shm->num_priv_tok_obj], 0,
+               sizeof(TOK_OBJ_ENTRY));
     } else {
         if (global_shm->num_publ_tok_obj == 0) {
             TRACE_DEVEL("%s\n", ock_err(ERR_OBJECT_HANDLE_INVALID));
@@ -1893,16 +1896,13 @@ CK_RV object_mgr_del_from_shm(OBJECT *obj, LW_SHM_TYPE *global_shm)
             memmove((char *) &global_shm->publ_tok_objs[index],
                     (char *) &global_shm->publ_tok_objs[index + 1],
                     sizeof(TOK_OBJ_ENTRY) * count);
-            // We need to zero out the last entry... Since the memcopy
-            // does not zero it out...
-            memset((char *) &global_shm->
-                   publ_tok_objs[global_shm->num_publ_tok_obj + 1], 0,
-                   sizeof(TOK_OBJ_ENTRY));
-        } else {
-            memset((char *) &global_shm->
-                   publ_tok_objs[global_shm->num_publ_tok_obj], 0,
-                   sizeof(TOK_OBJ_ENTRY));
         }
+        // The last entry, which is now in num_publ_tok_obj, is either the
+        // deleted one or a stale copy left over by the memmove above. Zero it
+        // out. Do not touch the entry behind it, it may be outside the array.
+        memset((char *) &global_shm->
+               publ_tok_objs[global_shm->num_publ_tok_obj], 0,
+               sizeof(TOK_OBJ_ENTRY));
     }
 
     return CKR_OK;
@@ -2089,6 +2089,22 @@ done_no_xproc_unlock:
 }
 
 
+/*
+ * The object counts in the shared memory can be modified by any process that
+ * has access to the shared memory, so they must not be trusted. Limit them to
+ * the number of entries that actually exist in the shared memory.
+ */
+static CK_ULONG shm_tok_obj_count(CK_ULONG_32 count)
+{
+    if (count > MAX_TOK_OBJS) {
+        TRACE_ERROR("Number of token objects in SHM (%lu) exceeds the maximum "
+                    "of %d, limiting it\n", (CK_ULONG)count, MAX_TOK_OBJS);
+        return MAX_TOK_OBJS;
+    }
+
+    return count;
+}
+
 // I'd use the standard bsearch() routine but I want an index, not a pointer.
 // Converting the pointer to an index might cause problems when switching
 // to a 64-bit environment...
@@ -2100,6 +2116,12 @@ CK_RV object_mgr_search_shm_for_obj(TOK_OBJ_ENTRY *obj_list,
     CK_ULONG idx;
 
     UNUSED(lo);
+
+    if (hi >= MAX_TOK_OBJS)
+        hi = MAX_TOK_OBJS - 1;
+    /* Reset invalid cached index so we fall back to a full list search */
+    if (obj->index >= MAX_TOK_OBJS)
+        obj->index = 0;
 
     if (obj->index == 0) {
         /*
@@ -2162,12 +2184,14 @@ void delete_objs_from_btree_cb(STDLL_TokData_t *tokdata, void *node,
     struct update_tok_obj_args *ua = (struct update_tok_obj_args *) p3;
     TOK_OBJ_ENTRY *shm_te = NULL;
     OBJECT *obj = (OBJECT *) node;
-    CK_ULONG index;
+    CK_ULONG index, num_entries;
 
     UNUSED(tokdata);
 
+    num_entries = shm_tok_obj_count(*(ua->num_entries));
+
     /* for each TOK_OBJ_ENTRY in the SHM list */
-    for (index = 0; index < *(ua->num_entries); index++) {
+    for (index = 0; index < num_entries; index++) {
         shm_te = &(ua->entries[index]);
 
         /* found it, return */
@@ -2203,7 +2227,7 @@ CK_RV object_mgr_update_publ_tok_obj_from_shm(STDLL_TokData_t *tokdata)
     struct update_tok_obj_args ua;
     struct find_by_name_args fa;
     TOK_OBJ_ENTRY *shm_te = NULL;
-    CK_ULONG index;
+    CK_ULONG index, num_entries;
     OBJECT *new_obj;
     CK_RV rc;
 
@@ -2216,7 +2240,8 @@ CK_RV object_mgr_update_publ_tok_obj_from_shm(STDLL_TokData_t *tokdata)
                      delete_objs_from_btree_cb, &ua);
 
     /* for each item in SHM, add it to the btree if its not there */
-    for (index = 0; index < tokdata->global_shm->num_publ_tok_obj; index++) {
+    num_entries = shm_tok_obj_count(tokdata->global_shm->num_publ_tok_obj);
+    for (index = 0; index < num_entries; index++) {
         shm_te = &tokdata->global_shm->publ_tok_objs[index];
 
         fa.done = FALSE;
@@ -2263,7 +2288,7 @@ CK_RV object_mgr_update_priv_tok_obj_from_shm(STDLL_TokData_t *tokdata)
     struct update_tok_obj_args ua;
     struct find_by_name_args fa;
     TOK_OBJ_ENTRY *shm_te = NULL;
-    CK_ULONG index;
+    CK_ULONG index, num_entries;
     OBJECT *new_obj;
     CK_RV rc;
 
@@ -2281,7 +2306,8 @@ CK_RV object_mgr_update_priv_tok_obj_from_shm(STDLL_TokData_t *tokdata)
                      &ua);
 
     /* for each item in SHM, add it to the btree if its not there */
-    for (index = 0; index < tokdata->global_shm->num_priv_tok_obj; index++) {
+    num_entries = shm_tok_obj_count(tokdata->global_shm->num_priv_tok_obj);
+    for (index = 0; index < num_entries; index++) {
         shm_te = &tokdata->global_shm->priv_tok_objs[index];
 
         fa.done = FALSE;
@@ -2385,14 +2411,16 @@ CK_RV object_put(STDLL_TokData_t *tokdata, OBJECT *obj, CK_BBOOL unlock)
 #ifdef DEBUG
 void dump_shm(LW_SHM_TYPE *global_shm, const char *s)
 {
-    CK_ULONG i;
-    TRACE_DEBUG("%s: dump_shm priv:\n", s);
+    CK_ULONG i, num_priv, num_publ;
 
-    for (i = 0; i < global_shm->num_priv_tok_obj; i++) {
+    TRACE_DEBUG("%s: dump_shm priv:\n", s);
+    num_priv = shm_tok_obj_count(global_shm->num_priv_tok_obj);
+    for (i = 0; i < num_priv; i++) {
         TRACE_DEBUG("[%lu]: %.8s\n", i, global_shm->priv_tok_objs[i].name);
     }
     TRACE_DEBUG("%s: dump_shm publ:\n", s);
-    for (i = 0; i < global_shm->num_publ_tok_obj; i++) {
+    num_publ = shm_tok_obj_count(global_shm->num_publ_tok_obj);
+    for (i = 0; i < num_publ; i++) {
         TRACE_DEBUG("[%lu]: %.8s\n", i, global_shm->publ_tok_objs[i].name);
     }
 }
