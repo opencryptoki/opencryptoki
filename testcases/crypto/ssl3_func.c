@@ -355,7 +355,8 @@ CK_RV do_SSL3_MasterKeyDerive(CK_SESSION_HANDLE session)
     CK_MECHANISM mech;
     CK_OBJECT_HANDLE h_pm_secret = CK_INVALID_HANDLE;
     CK_OBJECT_HANDLE h_mk = CK_INVALID_HANDLE;
-    CK_RV rc = CKR_OK;
+    CK_OBJECT_HANDLE h_bad = CK_INVALID_HANDLE;
+    CK_RV rc = CKR_OK, rc2;
 
     CK_VERSION version = { 3, 0 };
     CK_ATTRIBUTE pm_tmpl[] = {
@@ -442,6 +443,50 @@ CK_RV do_SSL3_MasterKeyDerive(CK_SESSION_HANDLE session)
     } else {
         testcase_pass("Successfully derived a key from pre-master.");
     }
+
+    /* Malformed mechanism parameters must be rejected, not dereferenced. */
+    testcase_new_assertion();
+    mech.pParameter = NULL;
+    mech.ulParameterLen = sizeof(CK_SSL3_MASTER_KEY_DERIVE_PARAMS);
+    rc2 = funcs->C_DeriveKey(session, &mech, h_pm_secret, m_tmpl, 2, &h_bad);
+    if (rc2 != CKR_MECHANISM_PARAM_INVALID) {
+        testcase_fail("C_DeriveKey() with NULL parameter rc= %s, "
+                      "expected CKR_MECHANISM_PARAM_INVALID",
+                      p11_get_ckr(rc2));
+        if (rc2 == CKR_OK)
+            funcs->C_DestroyObject(session, h_bad);
+        goto done;
+    }
+    testcase_pass("C_DeriveKey() rejected NULL parameter.");
+
+    testcase_new_assertion();
+    mech.pParameter = &mk_params;
+    mech.ulParameterLen = sizeof(CK_SSL3_MASTER_KEY_DERIVE_PARAMS) - 1;
+    rc2 = funcs->C_DeriveKey(session, &mech, h_pm_secret, m_tmpl, 2, &h_bad);
+    if (rc2 != CKR_MECHANISM_PARAM_INVALID) {
+        testcase_fail("C_DeriveKey() with truncated parameter rc= %s, "
+                      "expected CKR_MECHANISM_PARAM_INVALID",
+                      p11_get_ckr(rc2));
+        if (rc2 == CKR_OK)
+            funcs->C_DestroyObject(session, h_bad);
+        goto done;
+    }
+    testcase_pass("C_DeriveKey() rejected truncated parameter.");
+
+    testcase_new_assertion();
+    mech.ulParameterLen = sizeof(CK_SSL3_MASTER_KEY_DERIVE_PARAMS);
+    mk_params.RandomInfo.ulClientRandomLen = 33;
+    rc2 = funcs->C_DeriveKey(session, &mech, h_pm_secret, m_tmpl, 2, &h_bad);
+    mk_params.RandomInfo.ulClientRandomLen = 32;
+    if (rc2 != CKR_MECHANISM_PARAM_INVALID) {
+        testcase_fail("C_DeriveKey() with bad random length rc= %s, "
+                      "expected CKR_MECHANISM_PARAM_INVALID",
+                      p11_get_ckr(rc2));
+        if (rc2 == CKR_OK)
+            funcs->C_DestroyObject(session, h_bad);
+        goto done;
+    }
+    testcase_pass("C_DeriveKey() rejected bad random length.");
 
     /*
      * This mechanism provides the following attributes:
