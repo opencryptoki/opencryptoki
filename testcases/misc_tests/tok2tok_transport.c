@@ -889,8 +889,11 @@ CK_RV do_perform_operation(CK_MECHANISM *mech,
         {CKA_EC_POINT, pubkey2_value, sizeof(pubkey2_value)},
     };
     CK_ULONG extr_tmpl2_len = sizeof(extr_tmpl2)/sizeof(CK_ATTRIBUTE);
-    CK_ATTRIBUTE dh_pub_attr =
-        { CKA_VALUE, pubkey1_value, sizeof(pubkey1_value) };
+    CK_BYTE dh_prime_value[256];
+    CK_ATTRIBUTE dh_attrs[] = {
+        { CKA_VALUE, pubkey1_value, sizeof(pubkey1_value) },
+        { CKA_PRIME, dh_prime_value, sizeof(dh_prime_value) },
+    };
     CK_MECHANISM dh_mech;
 
     /* Check if Encrypt/Decrypt or Sign/Verify is supported */
@@ -1268,7 +1271,7 @@ CK_RV do_perform_operation(CK_MECHANISM *mech,
             break;
 
         case CKM_DH_PKCS_DERIVE: {
-            rc = funcs->C_GetAttributeValue(sess1, publ_key1, &dh_pub_attr, 1);
+            rc = funcs->C_GetAttributeValue(sess1, publ_key1, dh_attrs, 2);
             if (rc != CKR_OK) {
                 testcase_error("C_GetAttributeValue on slot %lu rc=%s", slot1,
                                p11_get_ckr(rc));
@@ -1276,10 +1279,16 @@ CK_RV do_perform_operation(CK_MECHANISM *mech,
             }
 
             dh_mech.mechanism = CKM_DH_PKCS_DERIVE;
-            dh_mech.pParameter = dh_pub_attr.pValue;
-            dh_mech.ulParameterLen = dh_pub_attr.ulValueLen;
+            dh_mech.pParameter = dh_attrs[0].pValue;
+            dh_mech.ulParameterLen = dh_attrs[0].ulValueLen;
 
-            dh_secret_len = dh_pub_attr.ulValueLen;
+            /*
+             * Derive the secret in its full length (the length of the prime),
+             * not in the length of the public value. The latter is shorter if
+             * the public value has leading zero bytes (it is returned
+             * trimmed), which would request a truncated secret.
+             */
+            dh_secret_len = dh_attrs[1].ulValueLen;
 
             rc = funcs->C_DeriveKey(sess1, &dh_mech, priv_key1,
                                     dh_derive_tmpl, dh_derive_tmpl_len, &key1);
