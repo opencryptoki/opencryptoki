@@ -125,6 +125,7 @@ typedef struct _AES_CONTEXT {
     CK_BYTE data[AES_BLOCK_SIZE];
     CK_ULONG len;
     CK_BBOOL cbc_pad;
+    CK_BBOOL ctr_exhausted;     // CKM_AES_CTR: last counter value was used
 } AES_CONTEXT;
 
 typedef struct _AES_XTS_CONTEXT {

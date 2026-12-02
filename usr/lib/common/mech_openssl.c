@@ -4787,11 +4787,10 @@ static CK_BYTE aes_ctr_byte_mask(CK_ULONG counter_width, unsigned int idx)
 
 /*
  * Number of blocks that can be processed with the current counter value
- * before the counter wraps around (2^counter_width - counter).
+ * before the counter would overflow (2^counter_width - counter).
  * Returns UINT64_MAX if this number does not fit into 64 bits.
  */
-static uint64_t aes_ctr_blocks_to_wrap(const CK_BYTE *cb,
-                                       CK_ULONG counter_width)
+uint64_t aes_ctr_blocks_to_wrap(const CK_BYTE *cb, CK_ULONG counter_width)
 {
     uint64_t inv = 0;
     unsigned int i;
@@ -4815,8 +4814,9 @@ static uint64_t aes_ctr_blocks_to_wrap(const CK_BYTE *cb,
 
 /*
  * Add 'n' to the counter (the 'counter_width' least significant bits) of the
- * counter block. The counter wraps around at 2^counter_width, the other
- * (nonce) bits of the block are left unchanged.
+ * counter block. The final post increment of the counter after the last
+ * permitted block may wrap around at 2^counter_width, the other (nonce) bits
+ * of the block are left unchanged.
  */
 static void aes_ctr_add(CK_BYTE *cb, CK_ULONG counter_width, uint64_t n)
 {
@@ -4851,9 +4851,9 @@ CK_RV openssl_specific_aes_ctr(STDLL_TokData_t *tokdata,
                                CK_ULONG counter_width, CK_BYTE encrypt)
 {
     CK_BYTE cb[AES_BLOCK_SIZE];
-    CK_ULONG offset = 0, chunk_len, remaining = in_data_len, len;
-    uint64_t blocks, to_wrap;
-    CK_RV rc = CKR_OK;
+    CK_ULONG len = in_data_len;
+    uint64_t blocks;
+    CK_RV rc;
 
     UNUSED(tokdata);
 
@@ -4862,41 +4862,36 @@ CK_RV openssl_specific_aes_ctr(STDLL_TokData_t *tokdata,
         return CKR_ARGUMENTS_BAD;
     }
 
+    /*
+     * PKCS#11 does not allow to process more blocks than the counter bits
+     * can represent. OpenSSL would continue with the wrapped counter (and
+     * would even increment the nonce bits), thus refuse such requests.
+     */
+    blocks = ((uint64_t)in_data_len + AES_BLOCK_SIZE - 1) / AES_BLOCK_SIZE;
+    if (blocks > aes_ctr_blocks_to_wrap(counterblock, counter_width)) {
+        TRACE_ERROR("%s\n", ock_err(ERR_DATA_LEN_RANGE));
+        return CKR_DATA_LEN_RANGE;
+    }
+
+    if (in_data_len == 0) {
+        *out_data_len = 0;
+        return CKR_OK;
+    }
+
     /* Work on a copy, so that the counter block is only updated on success */
     memcpy(cb, counterblock, sizeof(cb));
 
-    /*
-     * OpenSSL increments the complete 128 bit block. Thus, split the data
-     * at the point where the counter bits wrap around, and restart with the
-     * wrapped counter (nonce bits unchanged) for the next part.
-     */
-    while (remaining > 0) {
-        blocks = ((uint64_t)remaining + AES_BLOCK_SIZE - 1) / AES_BLOCK_SIZE;
-        to_wrap = aes_ctr_blocks_to_wrap(cb, counter_width);
+    rc = openssl_cipher_perform(key, CKM_AES_CTR, in_data, in_data_len,
+                                out_data, &len, cb, NULL, encrypt);
+    if (rc != CKR_OK)
+        return rc;
 
-        if (to_wrap < blocks)
-            chunk_len = (CK_ULONG)(to_wrap * AES_BLOCK_SIZE);
-        else
-            chunk_len = remaining;
-
-        len = chunk_len;
-        rc = openssl_cipher_perform(key, CKM_AES_CTR, in_data + offset,
-                                    chunk_len, out_data + offset, &len,
-                                    cb, NULL, encrypt);
-        if (rc != CKR_OK)
-            return rc;
-
-        aes_ctr_add(cb, counter_width,
-                    ((uint64_t)chunk_len + AES_BLOCK_SIZE - 1) /
-                                                        AES_BLOCK_SIZE);
-        offset += chunk_len;
-        remaining -= chunk_len;
-    }
+    aes_ctr_add(cb, counter_width, blocks);
 
     *out_data_len = in_data_len;
     memcpy(counterblock, cb, sizeof(cb));
 
-    return rc;
+    return CKR_OK;
 }
 
 CK_RV openssl_specific_aes_ofb(STDLL_TokData_t *tokdata,
