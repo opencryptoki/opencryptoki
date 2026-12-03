@@ -355,7 +355,8 @@ CK_RV do_SSL3_MasterKeyDerive(CK_SESSION_HANDLE session)
     CK_MECHANISM mech;
     CK_OBJECT_HANDLE h_pm_secret = CK_INVALID_HANDLE;
     CK_OBJECT_HANDLE h_mk = CK_INVALID_HANDLE;
-    CK_RV rc = CKR_OK;
+    CK_OBJECT_HANDLE h_bad = CK_INVALID_HANDLE;
+    CK_RV rc = CKR_OK, rc2;
 
     CK_VERSION version = { 3, 0 };
     CK_ATTRIBUTE pm_tmpl[] = {
@@ -442,6 +443,50 @@ CK_RV do_SSL3_MasterKeyDerive(CK_SESSION_HANDLE session)
     } else {
         testcase_pass("Successfully derived a key from pre-master.");
     }
+
+    /* Malformed mechanism parameters must be rejected, not dereferenced. */
+    testcase_new_assertion();
+    mech.pParameter = NULL;
+    mech.ulParameterLen = sizeof(CK_SSL3_MASTER_KEY_DERIVE_PARAMS);
+    rc2 = funcs->C_DeriveKey(session, &mech, h_pm_secret, m_tmpl, 2, &h_bad);
+    if (rc2 != CKR_MECHANISM_PARAM_INVALID) {
+        testcase_fail("C_DeriveKey() with NULL parameter rc= %s, "
+                      "expected CKR_MECHANISM_PARAM_INVALID",
+                      p11_get_ckr(rc2));
+        if (rc2 == CKR_OK)
+            funcs->C_DestroyObject(session, h_bad);
+        goto done;
+    }
+    testcase_pass("C_DeriveKey() rejected NULL parameter.");
+
+    testcase_new_assertion();
+    mech.pParameter = &mk_params;
+    mech.ulParameterLen = sizeof(CK_SSL3_MASTER_KEY_DERIVE_PARAMS) - 1;
+    rc2 = funcs->C_DeriveKey(session, &mech, h_pm_secret, m_tmpl, 2, &h_bad);
+    if (rc2 != CKR_MECHANISM_PARAM_INVALID) {
+        testcase_fail("C_DeriveKey() with truncated parameter rc= %s, "
+                      "expected CKR_MECHANISM_PARAM_INVALID",
+                      p11_get_ckr(rc2));
+        if (rc2 == CKR_OK)
+            funcs->C_DestroyObject(session, h_bad);
+        goto done;
+    }
+    testcase_pass("C_DeriveKey() rejected truncated parameter.");
+
+    testcase_new_assertion();
+    mech.ulParameterLen = sizeof(CK_SSL3_MASTER_KEY_DERIVE_PARAMS);
+    mk_params.RandomInfo.ulClientRandomLen = 33;
+    rc2 = funcs->C_DeriveKey(session, &mech, h_pm_secret, m_tmpl, 2, &h_bad);
+    mk_params.RandomInfo.ulClientRandomLen = 32;
+    if (rc2 != CKR_MECHANISM_PARAM_INVALID) {
+        testcase_fail("C_DeriveKey() with bad random length rc= %s, "
+                      "expected CKR_MECHANISM_PARAM_INVALID",
+                      p11_get_ckr(rc2));
+        if (rc2 == CKR_OK)
+            funcs->C_DestroyObject(session, h_bad);
+        goto done;
+    }
+    testcase_pass("C_DeriveKey() rejected bad random length.");
 
     /*
      * This mechanism provides the following attributes:
@@ -628,6 +673,45 @@ CK_RV do_SSL3_MultipleKeysDerive(CK_SESSION_HANDLE session)
         testcase_error("C_DestroyObject rc=%s", p11_get_ckr(rc));
     if (funcs->C_DestroyObject(session, param_out.hServerKey))
         testcase_error("C_DestroyObject rc=%s", p11_get_ckr(rc));
+
+    /*
+     * Export write keys are limited to 128 bits. Larger sizes must be
+     * rejected, otherwise key material beyond the export slots of the
+     * internal key block would be read.
+     */
+    params.bIsExport = TRUE;
+    params.ulKeySizeInBits = 256;
+    key_len = 32;
+    param_out.hClientMacSecret = CK_INVALID_HANDLE;
+    param_out.hServerMacSecret = CK_INVALID_HANDLE;
+    param_out.hClientKey = CK_INVALID_HANDLE;
+    param_out.hServerKey = CK_INVALID_HANDLE;
+
+    testcase_new_assertion();
+    rc = funcs->C_DeriveKey(session, &mech, h_pm_secret, complete_tmpl,
+                            sizeof(complete_tmpl) / sizeof(*complete_tmpl),
+                            NULL);
+    if (rc != CKR_MECHANISM_PARAM_INVALID) {
+        if (is_rejected_by_policy(rc, session)) {
+            testcase_skip("key derivation is not allowed by policy");
+            rc = CKR_OK;
+            goto done;
+        }
+        if (rc == CKR_OK) {
+            /* Unexpected success, do not leak the derived keys */
+            funcs->C_DestroyObject(session, param_out.hClientMacSecret);
+            funcs->C_DestroyObject(session, param_out.hServerMacSecret);
+            funcs->C_DestroyObject(session, param_out.hClientKey);
+            funcs->C_DestroyObject(session, param_out.hServerKey);
+        }
+        testcase_fail("C_DeriveKey() with oversized export key size "
+                      "rc= %s, expected CKR_MECHANISM_PARAM_INVALID",
+                      p11_get_ckr(rc));
+        goto done;
+    } else {
+        testcase_pass("Oversized export key size was rejected.");
+        rc = CKR_OK;
+    }
 
 done:
     if (funcs->C_DestroyObject(session, h_pm_secret) != CKR_OK)

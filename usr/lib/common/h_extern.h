@@ -3549,6 +3549,7 @@ CK_RV openssl_specific_aes_cbc(STDLL_TokData_t *tokdata,
                                CK_BYTE *out_data,
                                CK_ULONG *out_data_len,
                                OBJECT *key, CK_BYTE *init_v, CK_BYTE encrypt);
+uint64_t aes_ctr_blocks_to_wrap(const CK_BYTE *cb, CK_ULONG counter_width);
 CK_RV openssl_specific_aes_ctr(STDLL_TokData_t *tokdata,
                                CK_BYTE *in_data,
                                CK_ULONG in_data_len,

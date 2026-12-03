@@ -7557,6 +7557,7 @@ static CK_RV ica_specific_montgomery_ecdh_pkcs_derive(STDLL_TokData_t *tokdata,
     ica_private_data_t *ica_data = (ica_private_data_t *)tokdata->private_data;
     CK_RV ret = CKR_OK;
     void *ctx = NULL;
+    CK_ULONG buf_len = *secret_value_len;
     int rc;
 
     UNUSED(tokdata);
@@ -7566,6 +7567,13 @@ static CK_RV ica_specific_montgomery_ecdh_pkcs_derive(STDLL_TokData_t *tokdata,
     if (!ica_data->ica_ec_montgomery_support_available) {
         TRACE_ERROR("EC-Montgomery support is not available in Libica\n");
         return CKR_FUNCTION_NOT_SUPPORTED;
+    }
+
+    /* ica_x_derive() writes the full size of the curve's shared secret */
+    if (buf_len < (CK_ULONG)(((nid == NID_X25519 ? CURVE256 : CURVE448) + 7)
+                             / 8)) {
+        TRACE_ERROR("%s\n", ock_err(ERR_BUFFER_TOO_SMALL));
+        return CKR_BUFFER_TOO_SMALL;
     }
 
     /* Create ICA object with private key */
@@ -7633,6 +7641,7 @@ static CK_RV ica_specific_ecdh_pkcs_derive(STDLL_TokData_t *tokdata,
     CK_BYTE *ecpoint = NULL;
     CK_ULONG ecpoint_len;
     CK_BBOOL allocated = FALSE;
+    CK_ULONG buf_len = *secret_value_len;
 
     /* Get nid from oid */
     nid = nid_from_oid(oid, oid_length);
@@ -7669,6 +7678,20 @@ static CK_RV ica_specific_ecdh_pkcs_derive(STDLL_TokData_t *tokdata,
     if (!pubkey) {
         TRACE_ERROR("ica_ec_key_new() for curve %i failed.\n", nid);
         return CKR_FUNCTION_FAILED;
+    }
+
+    /* ica_ecdh_derive_secret() writes privlen bytes to secret_value */
+    if (privlen > buf_len) {
+        TRACE_ERROR("%s\n", ock_err(ERR_BUFFER_TOO_SMALL));
+        ret = CKR_BUFFER_TOO_SMALL;
+        goto end;
+    }
+
+    /* The coordinate and private key arrays are ICATOK_EC_MAX_D_LEN bytes */
+    if (priv_length > privlen || privlen > ICATOK_EC_MAX_D_LEN) {
+        TRACE_ERROR("%s\n", ock_err(ERR_KEY_SIZE_RANGE));
+        ret = CKR_KEY_SIZE_RANGE;
+        goto end;
     }
 
     ret = ec_point_from_public_data(pub_bytes, pub_length, privlen, TRUE,
@@ -7763,6 +7786,7 @@ CK_RV token_specific_ecdh_pkcs_derive(STDLL_TokData_t *tokdata,
 {
     ica_private_data_t *ica_data = (ica_private_data_t *)tokdata->private_data;
     CK_RV rc = CKR_FUNCTION_FAILED;
+    CK_ULONG buf_len = *secret_value_len;
 
     if (cofactor_mode) {
         TRACE_ERROR("ECDH with cofactor mode is not supported. \n");
@@ -7774,8 +7798,11 @@ CK_RV token_specific_ecdh_pkcs_derive(STDLL_TokData_t *tokdata,
                                            pub_bytes, pub_length,
                                            secret_value, secret_value_len,
                                            oid, oid_length);
-        if (rc == CKR_FUNCTION_NOT_SUPPORTED)
+        if (rc == CKR_FUNCTION_NOT_SUPPORTED) {
             ica_data->ica_ec_derive_available = FALSE;
+            /* The ICA function has reset the length, restore buffer size */
+            *secret_value_len = buf_len;
+        }
     }
 
     if (!ica_data->ica_ec_derive_available)

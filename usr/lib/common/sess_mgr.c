@@ -1161,6 +1161,7 @@ CK_RV session_mgr_set_op_state(STDLL_TokData_t *tokdata, SESSION *sess,
 
             sess->encr_ctx.key = encr_key;
             sess->encr_ctx.context = context;
+            sess->encr_ctx.context_free_func = NULL;
             sess->encr_ctx.mech.pParameter = mech_param;
             break;
 
@@ -1169,6 +1170,7 @@ CK_RV session_mgr_set_op_state(STDLL_TokData_t *tokdata, SESSION *sess,
 
             sess->decr_ctx.key = encr_key;
             sess->decr_ctx.context = context;
+            sess->decr_ctx.context_free_func = NULL;
             sess->decr_ctx.mech.pParameter = mech_param;
             break;
 
@@ -1177,8 +1179,10 @@ CK_RV session_mgr_set_op_state(STDLL_TokData_t *tokdata, SESSION *sess,
 
             sess->sign_ctx.key = auth_key;
             sess->sign_ctx.context = context;
+            sess->sign_ctx.context_free_func = NULL;
             sess->sign_ctx.mech.pParameter = mech_param;
-            sess->verify_ctx.saved_signature = saved_signature;
+            sess->sign_ctx.saved_signature = NULL;
+            sess->sign_ctx.saved_signature_len = 0;
             break;
 
         case STATE_VERIFY:
@@ -1186,6 +1190,7 @@ CK_RV session_mgr_set_op_state(STDLL_TokData_t *tokdata, SESSION *sess,
 
             sess->verify_ctx.key = auth_key;
             sess->verify_ctx.context = context;
+            sess->verify_ctx.context_free_func = NULL;
             sess->verify_ctx.mech.pParameter = mech_param;
             sess->verify_ctx.saved_signature = saved_signature;
             break;
@@ -1194,6 +1199,7 @@ CK_RV session_mgr_set_op_state(STDLL_TokData_t *tokdata, SESSION *sess,
             memcpy(&sess->digest_ctx, ptr1, sizeof(DIGEST_CONTEXT));
 
             sess->digest_ctx.context = context;
+            sess->digest_ctx.context_free_func = NULL;
             sess->digest_ctx.mech.pParameter = mech_param;
             break;
         }

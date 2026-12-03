@@ -2844,6 +2844,262 @@ testcase_cleanup:
     return rc;
 }
 
+/*
+ * PKCS#11 v3.2, section 6.11: A CKM_AES_CTR operation must not process more
+ * blocks than the counter bits can represent, and must return
+ * CKR_DATA_LEN_RANGE instead. The last counter value can still be used.
+ * C_Decrypt may also return CKR_ENCRYPTED_DATA_LEN_RANGE.
+ */
+struct ctr_overflow_case {
+    const char *name;
+    CK_ULONG bits;
+    CK_BYTE fill;               /* value of the nonce bytes 0..14 */
+    CK_BYTE tail;               /* value of the last counter block byte */
+    CK_BBOOL multipart;
+    CK_ULONG chunks[4];         /* length of each C_xxx or C_xxxUpdate call */
+    unsigned int num_chunks;
+    CK_BBOOL call_final;
+    CK_RV expect;               /* result of the last call */
+};
+
+static const struct ctr_overflow_case ctr_overflow_cases[] = {
+    { "128 bit, from max, 1 block", 128, 0xff, 0xff, CK_FALSE,
+      { 16 }, 1, CK_FALSE, CKR_OK },
+    { "128 bit, from max, 2 blocks", 128, 0xff, 0xff, CK_FALSE,
+      { 32 }, 1, CK_FALSE, CKR_DATA_LEN_RANGE },
+    { "2 bit, from 1, 3 blocks", 2, 0xa5, 0x01, CK_FALSE,
+      { 48 }, 1, CK_FALSE, CKR_OK },
+    { "2 bit, from 1, 33 bytes (3 blocks)", 2, 0xa5, 0x01, CK_FALSE,
+      { 33 }, 1, CK_FALSE, CKR_OK },
+    { "2 bit, from 1, 4 blocks", 2, 0xa5, 0x01, CK_FALSE,
+      { 64 }, 1, CK_FALSE, CKR_DATA_LEN_RANGE },
+    { "2 bit, from 1, 49 bytes (4 blocks)", 2, 0xa5, 0x01, CK_FALSE,
+      { 49 }, 1, CK_FALSE, CKR_DATA_LEN_RANGE },
+    { "multipart 128 bit, from max, 1 block", 128, 0xff, 0xff, CK_TRUE,
+      { 8, 8 }, 2, CK_TRUE, CKR_OK },
+    { "multipart 128 bit, from max, 2nd update", 128, 0xff, 0xff, CK_TRUE,
+      { 16, 16 }, 2, CK_FALSE, CKR_DATA_LEN_RANGE },
+    { "multipart 128 bit, from max, partial block in 2nd update", 128, 0xff,
+      0xff, CK_TRUE, { 16, 4 }, 2, CK_FALSE, CKR_DATA_LEN_RANGE },
+    { "multipart 2 bit, from 1, 4th update", 2, 0xa5, 0x01, CK_TRUE,
+      { 16, 16, 16, 16 }, 4, CK_FALSE, CKR_DATA_LEN_RANGE },
+    { "multipart 2 bit, from 1, 3 blocks and final", 2, 0xa5, 0x01, CK_TRUE,
+      { 16, 16, 16 }, 3, CK_TRUE, CKR_OK },
+};
+
+#define NUM_OF_CTR_OVERFLOW_CASES \
+    (sizeof(ctr_overflow_cases) / sizeof(ctr_overflow_cases[0]))
+
+static CK_RV ctr_overflow_run(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE h_key,
+                              const struct ctr_overflow_case *tc,
+                              CK_BBOOL encrypt, CK_RV *result)
+{
+    CK_AES_CTR_PARAMS ctr_param;
+    CK_MECHANISM mech = { CKM_AES_CTR, &ctr_param, sizeof(ctr_param) };
+    CK_BYTE in[64], out[64];
+    CK_ULONG out_len;
+    unsigned int i;
+    CK_RV rc;
+
+    memset(&ctr_param, 0, sizeof(ctr_param));
+    ctr_param.ulCounterBits = tc->bits;
+    memset(ctr_param.cb, tc->fill, AES_BLOCK_SIZE - 1);
+    ctr_param.cb[AES_BLOCK_SIZE - 1] = tc->tail;
+    memset(in, 0, sizeof(in));
+
+    rc = encrypt ? funcs->C_EncryptInit(session, &mech, h_key) :
+                   funcs->C_DecryptInit(session, &mech, h_key);
+    if (rc != CKR_OK) {
+        testcase_error("C_%scryptInit rc=%s", encrypt ? "En" : "De",
+                       p11_get_ckr(rc));
+        return rc;
+    }
+
+    for (i = 0; i < tc->num_chunks; i++) {
+        out_len = sizeof(out);
+
+        if (!tc->multipart)
+            rc = encrypt ?
+                    funcs->C_Encrypt(session, in, tc->chunks[i], out,
+                                     &out_len) :
+                    funcs->C_Decrypt(session, in, tc->chunks[i], out,
+                                     &out_len);
+        else
+            rc = encrypt ?
+                    funcs->C_EncryptUpdate(session, in, tc->chunks[i], out,
+                                           &out_len) :
+                    funcs->C_DecryptUpdate(session, in, tc->chunks[i], out,
+                                           &out_len);
+
+        if (i + 1 < tc->num_chunks || tc->call_final) {
+            if (rc != CKR_OK) {
+                testcase_error("C_%scrypt%s rc=%s", encrypt ? "En" : "De",
+                               tc->multipart ? "Update" : "", p11_get_ckr(rc));
+                return rc;
+            }
+        }
+    }
+
+    if (tc->call_final) {
+        out_len = sizeof(out);
+        rc = encrypt ? funcs->C_EncryptFinal(session, out, &out_len) :
+                       funcs->C_DecryptFinal(session, out, &out_len);
+    }
+
+    *result = rc;
+
+    /* the operation must have ended, if the last call failed */
+    if (rc != CKR_OK) {
+        out_len = sizeof(out);
+        rc = encrypt ? funcs->C_EncryptFinal(session, out, &out_len) :
+                       funcs->C_DecryptFinal(session, out, &out_len);
+        if (rc != CKR_OPERATION_NOT_INITIALIZED)
+            testcase_fail("operation was not terminated after the error, "
+                          "rc=%s", p11_get_ckr(rc));
+    } else if (tc->multipart && !tc->call_final) {
+        out_len = sizeof(out);
+        if (encrypt)
+            funcs->C_EncryptFinal(session, out, &out_len);
+        else
+            funcs->C_DecryptFinal(session, out, &out_len);
+    }
+
+    return CKR_OK;
+}
+
+CK_RV do_AESCtrCounterOverflow(void)
+{
+    CK_SLOT_ID slot_id = SLOT_ID;
+    CK_OBJECT_HANDLE h_key = CK_INVALID_HANDLE;
+    CK_SESSION_HANDLE session = CK_INVALID_HANDLE;
+    CK_FLAGS flags;
+    CK_BYTE user_pin[PKCS11_MAX_PIN_LEN];
+    CK_ULONG user_pin_len;
+    CK_RV rc = CKR_OK, result = CKR_OK;
+    unsigned int i;
+    int encrypt;
+
+    testsuite_begin("CKM_AES_CTR counter overflow.");
+    testcase_rw_session();
+    testcase_user_login();
+
+    if (!mech_supported(slot_id, CKM_AES_CTR) ||
+        !mech_supported(slot_id, CKM_AES_KEY_GEN)) {
+        testsuite_skip(2 * NUM_OF_CTR_OVERFLOW_CASES,
+                       "Slot %u doesn't support CKM_AES_CTR",
+                       (unsigned int) slot_id);
+        goto testcase_cleanup;
+    }
+
+    rc = generate_AESKey(session, 16, CK_TRUE, &aes_keygen, &h_key);
+    if (rc != CKR_OK) {
+        if (rc == CKR_POLICY_VIOLATION) {
+            testsuite_skip(2 * NUM_OF_CTR_OVERFLOW_CASES,
+                           "AES key generation is not allowed by policy");
+            rc = CKR_OK;
+        }
+        goto testcase_cleanup;
+    }
+
+    for (i = 0; i < NUM_OF_CTR_OVERFLOW_CASES; i++) {
+        for (encrypt = 1; encrypt >= 0; encrypt--) {
+            testcase_begin("CKM_AES_CTR %scrypt %s", encrypt ? "En" : "De",
+                           ctr_overflow_cases[i].name);
+
+            result = CKR_OK;
+            rc = ctr_overflow_run(session, h_key, &ctr_overflow_cases[i],
+                                  encrypt, &result);
+            if (rc != CKR_OK)
+                goto testcase_cleanup;
+
+            testcase_new_assertion();
+            if (result == ctr_overflow_cases[i].expect ||
+                (!encrypt && ctr_overflow_cases[i].expect ==
+                                                CKR_DATA_LEN_RANGE &&
+                 result == CKR_ENCRYPTED_DATA_LEN_RANGE))
+                testcase_pass("rc=%s", p11_get_ckr(result));
+            else
+                testcase_fail("rc=%s, expected %s", p11_get_ckr(result),
+                              p11_get_ckr(ctr_overflow_cases[i].expect));
+        }
+    }
+
+    rc = CKR_OK;
+
+testcase_cleanup:
+    if (h_key != CK_INVALID_HANDLE)
+        funcs->C_DestroyObject(session, h_key);
+
+    testcase_close_session();
+
+    return rc;
+}
+
+/*
+ * CKK_RSA is 0, but an explicitly specified CKA_KEY_TYPE=CKK_RSA must not be
+ * treated as "no key type specified" when generating an AES key.
+ * Tokens that use the common key generation code report
+ * CKR_TEMPLATE_INCONSISTENT, the EP11 token fails with
+ * CKR_ATTRIBUTE_VALUE_INVALID when creating the key object skeleton.
+ * Both are fine.
+ */
+CK_RV do_AESKeyGen_WrongKeyType_Err(void)
+{
+    CK_SLOT_ID slot_id = SLOT_ID;
+    CK_MECHANISM mech = { CKM_AES_KEY_GEN, NULL, 0 };
+    CK_OBJECT_HANDLE h_key = CK_INVALID_HANDLE;
+    CK_KEY_TYPE kt = CKK_RSA;
+    CK_ULONG key_len = 32;
+    CK_ATTRIBUTE keygen_tmpl[] = {
+        { CKA_KEY_TYPE, &kt, sizeof(kt) },
+        { CKA_VALUE_LEN, &key_len, sizeof(key_len) }
+    };
+    CK_RV rc = CKR_OK;
+    CK_SESSION_HANDLE session = CK_INVALID_HANDLE;
+    CK_FLAGS flags;
+    CK_BYTE user_pin[PKCS11_MAX_PIN_LEN];
+    CK_ULONG user_pin_len;
+
+    testsuite_begin("CKM_AES_KEY_GEN with CKA_KEY_TYPE=CKK_RSA.");
+    testcase_rw_session();
+    testcase_user_login();
+
+    if (!mech_supported(slot_id, CKM_AES_KEY_GEN)) {
+        testsuite_skip(1, "Slot %u doesn't support CKM_AES_KEY_GEN",
+                       (unsigned int) slot_id);
+        goto testcase_cleanup;
+    }
+
+    testcase_begin("CKM_AES_KEY_GEN with CKA_KEY_TYPE=CKK_RSA");
+
+    rc = funcs->C_GenerateKey(session, &mech, keygen_tmpl,
+                              sizeof(keygen_tmpl) / sizeof(CK_ATTRIBUTE),
+                              &h_key);
+    if (is_rejected_by_policy(rc, session)) {
+        testcase_skip("AES key generation is not allowed by policy");
+        rc = CKR_OK;
+        goto testcase_cleanup;
+    }
+
+    testcase_new_assertion();
+    if (rc != CKR_TEMPLATE_INCONSISTENT && rc != CKR_ATTRIBUTE_VALUE_INVALID) {
+        testcase_fail("C_GenerateKey rc=%s, expected %s or %s", p11_get_ckr(rc),
+                      p11_get_ckr(CKR_TEMPLATE_INCONSISTENT),
+                      p11_get_ckr(CKR_ATTRIBUTE_VALUE_INVALID));
+        if (rc == CKR_OK)
+            funcs->C_DestroyObject(session, h_key);
+    } else {
+        testcase_pass("Key type CKK_RSA was rejected for AES key generation");
+    }
+
+    rc = CKR_OK;
+
+testcase_cleanup:
+    testcase_close_session();
+
+    return rc;
+}
+
 CK_RV do_SignVerifyMAC(struct published_mac_test_suite_info *tsuite)
 {
     unsigned int i;
@@ -3437,6 +3693,14 @@ CK_RV aes_funcs(void)
     }
 
     rv = do_KWP_CorruptedData_Err();
+    if (rv != CKR_OK && (!no_stop))
+        return rv;
+
+    rv = do_AESKeyGen_WrongKeyType_Err();
+    if (rv != CKR_OK && (!no_stop))
+        return rv;
+
+    rv = do_AESCtrCounterOverflow();
     if (rv != CKR_OK && (!no_stop))
         return rv;
 

@@ -82,6 +82,11 @@ CK_RV rsa_get_key_info(OBJECT *key_obj, CK_ULONG *mod_bytes,
         return rc;
     }
 
+    if (attr->ulValueLen > MAX_RSA_KEYLEN) {
+        TRACE_ERROR("%s\n", ock_err(ERR_KEY_SIZE_RANGE));
+        return CKR_KEY_SIZE_RANGE;
+    }
+
     *mod_bytes = attr->ulValueLen;
 
     rc = template_attribute_get_ulong(key_obj->template, CKA_CLASS, keyclass);

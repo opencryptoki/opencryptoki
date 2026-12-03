@@ -25,6 +25,23 @@
 
 #include <openssl/crypto.h>
 
+/* Number of counter values (AES blocks) that are used to process 'len' bytes */
+static uint64_t aes_ctr_blocks_needed(CK_ULONG len)
+{
+    return (uint64_t)(len / AES_BLOCK_SIZE) + (len % AES_BLOCK_SIZE ? 1 : 0);
+}
+
+/*
+ * Check if processing 'len' bytes uses the last value of the counter. The
+ * counter then wraps (which is allowed), but no more data can be processed.
+ */
+static CK_BBOOL aes_ctr_uses_last_value(CK_AES_CTR_PARAMS *aesctr,
+                                        CK_ULONG len)
+{
+    return aes_ctr_blocks_to_wrap(aesctr->cb, aesctr->ulCounterBits) ==
+                                                    aes_ctr_blocks_needed(len);
+}
+
 //
 //
 CK_RV aes_ecb_encrypt(STDLL_TokData_t *tokdata,
@@ -1182,6 +1199,7 @@ CK_RV aes_ctr_encrypt_update(STDLL_TokData_t *tokdata,
     CK_ULONG total, remain, out_len;
     CK_RV rc;
     CK_AES_CTR_PARAMS *aesctr = NULL;
+    CK_BBOOL last_ctr;
 
     if (!sess || !ctx || !out_data_len) {
         TRACE_ERROR("%s received bad argument(s)\n", __func__);
@@ -1195,6 +1213,12 @@ CK_RV aes_ctr_encrypt_update(STDLL_TokData_t *tokdata,
     }
 
     total = (context->len + in_data_len);
+
+    // Refuse any further data once the last counter value has been used
+    if (length_only == FALSE && in_data_len > 0 && context->ctr_exhausted) {
+        TRACE_ERROR("%s\n", ock_err(ERR_DATA_LEN_RANGE));
+        return CKR_DATA_LEN_RANGE;
+    }
 
     if (total < AES_BLOCK_SIZE) {
         if (length_only == FALSE && in_data_len) {
@@ -1229,11 +1253,14 @@ CK_RV aes_ctr_encrypt_update(STDLL_TokData_t *tokdata,
         memcpy(clear, context->data, context->len);
         memcpy(clear + context->len, in_data, out_len - context->len);
         aesctr = (CK_AES_CTR_PARAMS *) ctx->mech.pParameter;
+        last_ctr = aes_ctr_uses_last_value(aesctr, out_len);
         rc = ckm_aes_ctr_encrypt(tokdata, clear, out_len, out_data,
                                  out_data_len, (CK_BYTE *) aesctr->cb,
                                  (CK_ULONG) aesctr->ulCounterBits, key);
         if (rc == CKR_OK) {
             *out_data_len = out_len;
+            if (last_ctr)
+                context->ctr_exhausted = TRUE;
             // copy the remaining 'new' input data to the context buffer
             if (remain != 0)
                 memcpy(context->data, in_data + (in_data_len - remain), remain);
@@ -1265,6 +1292,7 @@ CK_RV aes_ctr_decrypt_update(STDLL_TokData_t *tokdata,
     CK_ULONG total, remain, out_len;
     CK_RV rc;
     CK_AES_CTR_PARAMS *aesctr = NULL;
+    CK_BBOOL last_ctr;
 
     if (!sess || !ctx || !out_data_len) {
         TRACE_ERROR("%s received bad argument(s)\n", __func__);
@@ -1278,6 +1306,12 @@ CK_RV aes_ctr_decrypt_update(STDLL_TokData_t *tokdata,
     }
 
     total = (context->len + in_data_len);
+
+    // Refuse any further data once the last counter value has been used
+    if (length_only == FALSE && in_data_len > 0 && context->ctr_exhausted) {
+        TRACE_ERROR("%s\n", ock_err(ERR_DATA_LEN_RANGE));
+        return CKR_DATA_LEN_RANGE;
+    }
 
     if (total < AES_BLOCK_SIZE) {
         if (length_only == FALSE && in_data_len) {
@@ -1312,11 +1346,14 @@ CK_RV aes_ctr_decrypt_update(STDLL_TokData_t *tokdata,
         memcpy(clear, context->data, context->len);
         memcpy(clear + context->len, in_data, out_len - context->len);
         aesctr = (CK_AES_CTR_PARAMS *) ctx->mech.pParameter;
+        last_ctr = aes_ctr_uses_last_value(aesctr, out_len);
         rc = ckm_aes_ctr_decrypt(tokdata, clear, out_len, out_data,
                                  out_data_len, (CK_BYTE *) aesctr->cb,
                                  (CK_ULONG) aesctr->ulCounterBits, key);
         if (rc == CKR_OK) {
             *out_data_len = out_len;
+            if (last_ctr)
+                context->ctr_exhausted = TRUE;
             // copy the remaining 'new' input data to the context buffer
             if (remain != 0)
                 memcpy(context->data, in_data + (in_data_len - remain), remain);
@@ -1788,6 +1825,11 @@ CK_RV aes_ctr_encrypt_final(STDLL_TokData_t *tokdata,
         return CKR_BUFFER_TOO_SMALL;
     }
 
+    if (context->ctr_exhausted) {
+        TRACE_ERROR("%s\n", ock_err(ERR_DATA_LEN_RANGE));
+        return CKR_DATA_LEN_RANGE;
+    }
+
     rc = object_mgr_find_in_map1(tokdata, ctx->key, &key, READ_LOCK);
     if (rc != CKR_OK) {
         TRACE_ERROR("Failed to find specified object.\n");
@@ -1841,6 +1883,11 @@ CK_RV aes_ctr_decrypt_final(STDLL_TokData_t *tokdata,
         *out_data_len = context->len;
         TRACE_ERROR("%s\n", ock_err(ERR_BUFFER_TOO_SMALL));
         return CKR_BUFFER_TOO_SMALL;
+    }
+
+    if (context->ctr_exhausted) {
+        TRACE_ERROR("%s\n", ock_err(ERR_DATA_LEN_RANGE));
+        return CKR_DATA_LEN_RANGE;
     }
 
     rc = object_mgr_find_in_map1(tokdata, ctx->key, &key, READ_LOCK);
@@ -4260,6 +4307,13 @@ CK_RV ckm_aes_ctr_encrypt(STDLL_TokData_t *tokdata,
         return CKR_MECHANISM_INVALID;
     }
 
+    /* Do not process more blocks than the counter bits can represent */
+    if (aes_ctr_blocks_needed(in_data_len) >
+                        aes_ctr_blocks_to_wrap(counterblock, counter_width)) {
+        TRACE_ERROR("%s\n", ock_err(ERR_DATA_LEN_RANGE));
+        return CKR_DATA_LEN_RANGE;
+    }
+
     rc = token_specific.t_aes_ctr(tokdata, in_data, in_data_len,
                                   out_data, out_data_len, key,
                                   counterblock, counter_width, 1);
@@ -4297,6 +4351,13 @@ CK_RV ckm_aes_ctr_decrypt(STDLL_TokData_t *tokdata,
     if (token_specific.t_aes_ctr == NULL) {
         TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_INVALID));
         return CKR_MECHANISM_INVALID;
+    }
+
+    /* Do not process more blocks than the counter bits can represent */
+    if (aes_ctr_blocks_needed(in_data_len) >
+                        aes_ctr_blocks_to_wrap(counterblock, counter_width)) {
+        TRACE_ERROR("%s\n", ock_err(ERR_DATA_LEN_RANGE));
+        return CKR_DATA_LEN_RANGE;
     }
 
     rc = token_specific.t_aes_ctr(tokdata, in_data, in_data_len,

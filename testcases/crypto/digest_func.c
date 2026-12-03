@@ -2026,6 +2026,54 @@ CK_RV do_SHA_derive_key(void)
         }
     }
 
+    /*
+     * CKK_RSA is 0, but an explicitly specified CKA_KEY_TYPE=CKK_RSA must
+     * not be treated as "no key type specified" and must be rejected.
+     * Tokens that derive via the common code report CKR_TEMPLATE_INCONSISTENT,
+     * the EP11 token already fails with CKR_ATTRIBUTE_VALUE_INVALID when
+     * creating the key object skeleton. Both are fine.
+     */
+    key_type = CKK_RSA;
+    key_len = 16;
+    derive_tmpl_len = 3;
+
+    for (i = 0; i < sizeof(derive_mechs) / sizeof(CK_MECHANISM); i++) {
+        testcase_begin("Derive key with %s keytype=CKK_RSA",
+                       mech_to_str(derive_mechs[i].mechanism));
+
+        if (!mech_supported(SLOT_ID, derive_mechs[i].mechanism)) {
+            testcase_skip("mechanism %lu not supported with slot %lu",
+                          derive_mechs[i].mechanism, slot_id);
+            continue;
+        }
+
+        rc = funcs->C_DeriveKey(session, &derive_mechs[i], h_key, derive_tmpl,
+                                derive_tmpl_len, &h_derived_key);
+        if (rc == CKR_POLICY_VIOLATION) {
+            testcase_skip("key derivation is not allowed by policy");
+            continue;
+        }
+
+        testcase_new_assertion();
+        if (rc != CKR_TEMPLATE_INCONSISTENT &&
+            rc != CKR_ATTRIBUTE_VALUE_INVALID) {
+            testcase_fail("Derive key with %s keytype=CKK_RSA: rc: %s, "
+                          "expected %s or %s",
+                          mech_to_str(derive_mechs[i].mechanism),
+                          p11_get_ckr(rc),
+                          p11_get_ckr(CKR_TEMPLATE_INCONSISTENT),
+                          p11_get_ckr(CKR_ATTRIBUTE_VALUE_INVALID));
+        } else {
+            testcase_pass("Derive key with %s keytype=CKK_RSA was rejected",
+                          mech_to_str(derive_mechs[i].mechanism));
+        }
+
+        if (h_derived_key != CK_INVALID_HANDLE &&
+            (rc = funcs->C_DestroyObject(session, h_derived_key)) != CKR_OK)
+            testcase_error("C_DestroyObject rc=%s.", p11_get_ckr(rc));
+        h_derived_key = CK_INVALID_HANDLE;
+    }
+
     if (h_key != CK_INVALID_HANDLE &&
         (rc = funcs->C_DestroyObject(session, h_key)) != CKR_OK)
         testcase_error("C_DestroyObject rc=%s.", p11_get_ckr(rc));

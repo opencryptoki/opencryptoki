@@ -431,7 +431,11 @@ static struct aes_test_vector aes_ctr_tv[] = {
                        0x3a, 0x5f, 0x7e, 0xb4, 0x5c, 0x72, 0x73, 0x92,
                        0xf7, 0xfc, 0xa3, 0x3a, 0x6a, 0x35, 0x5a, 0xa4},
         .clen = 48,
-    }, {                        // #5 32 bit counter wraps, nonce is kept
+    }, {                        // #5 32 bit counter, last counter value is used
+        /*
+         * The last block is processed with the maximum counter value, which
+         * is allowed. Processing any further block must be refused.
+         */
         .key = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
                 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c},
         .klen = 16,
@@ -440,19 +444,18 @@ static struct aes_test_vector aes_ctr_tv[] = {
         .counterlen = 16,
         .counterbits = 32,
         .plaintext = {0},
-        .plen = 48,
-        .num_chunks_plain = 3,
-        .chunks_plain = {16, 16, 16},
+        .plen = 32,
+        .num_chunks_plain = 2,
+        .chunks_plain = {16, 16},
         .ciphertext = {0xb7, 0x28, 0x12, 0x25, 0xee, 0x90, 0xe4, 0xae,
                        0x6f, 0x05, 0x7c, 0x45, 0xbf, 0x9d, 0x7f, 0x7a,
                        0x73, 0xd4, 0x59, 0xb1, 0xc5, 0xf6, 0x4e, 0xdf,
-                       0x34, 0xfb, 0x02, 0x53, 0x95, 0x8e, 0x86, 0xda,
-                       0x8c, 0xb5, 0xbe, 0xdf, 0x74, 0x67, 0xce, 0xae,
-                       0x9e, 0x1a, 0x94, 0x75, 0x49, 0xc2, 0x6d, 0x54},
-        .clen = 48,
-        .num_chunks_ciph = 3,
-        .chunks_ciph = {16, 16, 16},
-    }, {                        // #6 31 bit counter (not a multiple of 8) wraps
+                       0x34, 0xfb, 0x02, 0x53, 0x95, 0x8e, 0x86, 0xda},
+        .clen = 32,
+        .num_chunks_ciph = 2,
+        .chunks_ciph = {16, 16},
+    }, {                        // #6 31 bit counter (not a multiple of 8)
+        /* A single block with the maximum counter value is allowed. */
         .key = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
                 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c},
         .klen = 16,
@@ -461,12 +464,10 @@ static struct aes_test_vector aes_ctr_tv[] = {
         .counterlen = 16,
         .counterbits = 31,
         .plaintext = {0},
-        .plen = 32,
+        .plen = 16,
         .ciphertext = {0x48, 0xb2, 0xf1, 0xae, 0x8c, 0xb9, 0x87, 0x64,
-                       0x8f, 0xe3, 0xf0, 0x38, 0xdc, 0x35, 0xbc, 0x01,
-                       0x8c, 0xb5, 0xbe, 0xdf, 0x74, 0x67, 0xce, 0xae,
-                       0x9e, 0x1a, 0x94, 0x75, 0x49, 0xc2, 0x6d, 0x54},
-        .clen = 32,
+                       0x8f, 0xe3, 0xf0, 0x38, 0xdc, 0x35, 0xbc, 0x01},
+        .clen = 16,
     }, {                        // #7 data is not a multiple of the block size
         .key = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
                 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c},
@@ -577,11 +578,11 @@ static struct aes_test_vector aes_ctr_tv[] = {
         .clen = 64,
         .num_chunks_ciph = 4,
         .chunks_ciph = {16, 16, 16, 16},
-    }, {                        // #12 32 bit counter wraps, odd chunk sizes
+    }, {                        // #12 32 bit counter, last value, odd chunks
         /*
-         * The counter wraps after the 2nd block. The update chunks are not a
-         * multiple of the block size, so that data is buffered between the
-         * updates, and the last 8 bytes are still buffered at C_xxxFinal.
+         * The last counter value is used by the partial block that is still
+         * buffered at C_xxxFinal. The update chunks are not a multiple of the
+         * block size, so that data is buffered between the updates.
          */
         .key = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
                 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c},
@@ -591,17 +592,16 @@ static struct aes_test_vector aes_ctr_tv[] = {
         .counterlen = 16,
         .counterbits = 32,
         .plaintext = {0},
-        .plen = 40,
+        .plen = 25,
         .num_chunks_plain = 3,
-        .chunks_plain = {7, 13, 20},
+        .chunks_plain = {7, 13, 5},
         .ciphertext = {0xb7, 0x28, 0x12, 0x25, 0xee, 0x90, 0xe4, 0xae,
                        0x6f, 0x05, 0x7c, 0x45, 0xbf, 0x9d, 0x7f, 0x7a,
                        0x73, 0xd4, 0x59, 0xb1, 0xc5, 0xf6, 0x4e, 0xdf,
-                       0x34, 0xfb, 0x02, 0x53, 0x95, 0x8e, 0x86, 0xda,
-                       0x8c, 0xb5, 0xbe, 0xdf, 0x74, 0x67, 0xce, 0xae},
-        .clen = 40,
+                       0x34},
+        .clen = 25,
         .num_chunks_ciph = 3,
-        .chunks_ciph = {7, 13, 20},
+        .chunks_ciph = {7, 13, 5},
     }, {                        // #13 96 bit counter carries, odd chunk sizes
         /*
          * The lower 64 bits of the counter wrap after the 2nd block and the

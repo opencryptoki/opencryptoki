@@ -3533,10 +3533,20 @@ int icsf_derive_key(LDAP * ld, int *reason, CK_MECHANISM_PTR mech,
                 goto cleanup;
             }
 
+            if (bvParam.bv_len < 2) {
+                TRACE_ERROR("Invalid version data length: %lu\n",
+                            (unsigned long) bvParam.bv_len);
+                ber_memfree(bvParam.bv_val);
+                rc = -1;
+                goto cleanup;
+            }
+
             params = (CK_SSL3_MASTER_KEY_DERIVE_PARAMS *) mech->pParameter;
-            version = (CK_VERSION_PTR) (&params->pVersion);
-            version->major = bvParam.bv_val[0];
-            version->minor = bvParam.bv_val[1];
+            version = params->pVersion;
+            if (version != NULL) {
+                version->major = bvParam.bv_val[0];
+                version->minor = bvParam.bv_val[1];
+            }
             ber_memfree(bvParam.bv_val);
         }
     }
