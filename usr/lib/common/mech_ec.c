@@ -1849,7 +1849,7 @@ CK_RV ecdh_aes_key_wrap(STDLL_TokData_t *tokdata, SESSION *sess,
     CK_ULONG wrapped_key_len = 0, total_len;
     CK_BYTE *pub_ec_point = NULL;
     CK_BBOOL ck_true = TRUE;
-    CK_BBOOL ck_false = TRUE;
+    CK_BBOOL ck_false = FALSE;
     OBJECT *key_obj = NULL, *pub_key_obj = NULL;
     int curve_type;
     CK_RV rc, rc2;
@@ -1884,8 +1884,8 @@ CK_RV ecdh_aes_key_wrap(STDLL_TokData_t *tokdata, SESSION *sess,
         { CKA_SENSITIVE, &ck_true, sizeof(ck_true) },
         { CKA_TOKEN, &ck_false, sizeof(ck_false) },
         { CKA_PRIVATE, &ck_true, sizeof(ck_true) },
-        { CKA_WRAP, &ck_false, sizeof(ck_false) },
-        { CKA_UNWRAP, &ck_true, sizeof(ck_true) },
+        { CKA_WRAP, &ck_true, sizeof(ck_true) },
+        { CKA_UNWRAP, &ck_false, sizeof(ck_false) },
         { CKA_ENCRYPT, &ck_false, sizeof(ck_false) },
         { CKA_DECRYPT, &ck_false, sizeof(ck_false) },
         { CKA_SIGN, &ck_false, sizeof(ck_false) },
@@ -2156,7 +2156,7 @@ CK_RV ecdh_aes_key_unwrap(STDLL_TokData_t *tokdata, SESSION *sess,
     CK_OBJECT_HANDLE aes_key_handle = CK_INVALID_HANDLE;
     ENCR_DECR_CONTEXT aeskw_ctx = { 0 };
     CK_BBOOL ck_true = TRUE;
-    CK_BBOOL ck_false = TRUE;
+    CK_BBOOL ck_false = FALSE;
     OBJECT *key_obj = NULL;
     CK_ULONG prime_len = 0, public_data_len = 0;
     CK_OBJECT_CLASS aes_key_class = CKO_SECRET_KEY;
@@ -2426,7 +2426,7 @@ CK_RV ecdh_encapsulate_key(STDLL_TokData_t *tokdata, SESSION *sess,
     CK_ULONG field_len = 0, gen_pub_ec_point_len = 0;
     CK_BYTE *gen_pub_ec_point = NULL;
     CK_BBOOL ck_true = TRUE;
-    CK_BBOOL ck_false = TRUE;
+    CK_BBOOL ck_false = FALSE;
     int curve_type;
     CK_KEY_TYPE decaps_key_type;
     CK_ULONG decaps_tmpl_num = 0, decaps_key_len;
