@@ -613,6 +613,223 @@ testcase_cleanup:
     return rc;
 }
 
+/*
+ * Unwrapping must honour CKA_SENSITIVE and CKA_EXTRACTABLE from the unwrap
+ * template, for secret and for private keys.
+ */
+static CK_RV check_unwrapped_key(CK_SESSION_HANDLE session,
+                                 CK_OBJECT_HANDLE key, CK_BBOOL sensitive,
+                                 CK_BBOOL extractable, const char *what)
+{
+    CK_BBOOL sens = !sensitive, extr = !extractable;
+    CK_ATTRIBUTE attrs[] = {
+        {CKA_SENSITIVE, &sens, sizeof(sens)},
+        {CKA_EXTRACTABLE, &extr, sizeof(extr)},
+    };
+    CK_RV rc;
+
+    testcase_new_assertion();
+    rc = funcs->C_GetAttributeValue(session, key, attrs, 2);
+    if (rc != CKR_OK) {
+        testcase_fail("C_GetAttributeValue() rc = %s", p11_get_ckr(rc));
+        return rc;
+    }
+
+    if (sens != sensitive || extr != extractable) {
+        testcase_fail("%s: CKA_SENSITIVE=%d CKA_EXTRACTABLE=%d, expected "
+                      "%d and %d", what, sens, extr, sensitive, extractable);
+        return CKR_FUNCTION_FAILED;
+    }
+
+    testcase_pass("%s: CKA_SENSITIVE=%d CKA_EXTRACTABLE=%d", what, sens, extr);
+    return CKR_OK;
+}
+
+CK_RV do_TestUnwrapAttributes(void)
+{
+    CK_OBJECT_HANDLE wrap_key = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE secret_key = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE publ_key = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE priv_key = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE unwrapped = CK_INVALID_HANDLE;
+    CK_SESSION_HANDLE session;
+    CK_RV rc = 0, rv = 0;
+    CK_FLAGS flags;
+    CK_BYTE user_pin[PKCS11_MAX_PIN_LEN];
+    CK_ULONG user_pin_len;
+    CK_BBOOL false = FALSE;
+    CK_BBOOL true = TRUE;
+    CK_ULONG key_len = 32;
+    CK_ULONG modulus_bits = 2048;
+    CK_BYTE public_exponent[] = { 0x01, 0x00, 0x01 };
+    CK_OBJECT_CLASS secret_class = CKO_SECRET_KEY;
+    CK_OBJECT_CLASS private_class = CKO_PRIVATE_KEY;
+    CK_KEY_TYPE aes_type = CKK_AES;
+    CK_KEY_TYPE rsa_type = CKK_RSA;
+    CK_BYTE wrapped[4096], value[64];
+    CK_ULONG wrapped_len;
+    CK_MECHANISM keygen_mech = { CKM_AES_KEY_GEN, NULL, 0 };
+    CK_MECHANISM rsa_keygen_mech = { CKM_RSA_PKCS_KEY_PAIR_GEN, NULL, 0 };
+    CK_MECHANISM wrap_mech = { CKM_AES_KEY_WRAP_KWP, NULL, 0 };
+    CK_ATTRIBUTE wrap_key_tmpl[] = {
+        {CKA_VALUE_LEN, &key_len, sizeof(key_len)},
+        {CKA_WRAP, &true, sizeof(true)},
+        {CKA_UNWRAP, &true, sizeof(true)},
+    };
+    CK_ATTRIBUTE secret_key_tmpl[] = {
+        {CKA_VALUE_LEN, &key_len, sizeof(key_len)},
+        {CKA_EXTRACTABLE, &true, sizeof(true)},
+    };
+    CK_ATTRIBUTE publ_key_tmpl[] = {
+        {CKA_MODULUS_BITS, &modulus_bits, sizeof(modulus_bits)},
+        {CKA_PUBLIC_EXPONENT, public_exponent, sizeof(public_exponent)},
+    };
+    CK_ATTRIBUTE priv_key_tmpl[] = {
+        {CKA_EXTRACTABLE, &true, sizeof(true)},
+    };
+    CK_ATTRIBUTE secret_unwrap_tmpl[] = {
+        {CKA_CLASS, &secret_class, sizeof(secret_class)},
+        {CKA_KEY_TYPE, &aes_type, sizeof(aes_type)},
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_EXTRACTABLE, &false, sizeof(false)},
+    };
+    CK_ATTRIBUTE priv_unwrap_tmpl[] = {
+        {CKA_CLASS, &private_class, sizeof(private_class)},
+        {CKA_KEY_TYPE, &rsa_type, sizeof(rsa_type)},
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_EXTRACTABLE, &false, sizeof(false)},
+    };
+    CK_ATTRIBUTE value_attr = { CKA_VALUE, value, sizeof(value) };
+
+    testcase_begin("");
+    testcase_rw_session();
+    testcase_user_login();
+
+    if (!mech_supported(SLOT_ID, CKM_AES_KEY_WRAP_KWP)) {
+        testcase_skip("Skip test as CKM_AES_KEY_WRAP_KWP not supported");
+        goto testcase_cleanup;
+    }
+
+    rc = funcs->C_GenerateKey(session, &keygen_mech, wrap_key_tmpl, 3,
+                              &wrap_key);
+    if (rc == CKR_OK)
+        rc = funcs->C_GenerateKey(session, &keygen_mech, secret_key_tmpl, 2,
+                                  &secret_key);
+    if (rc != CKR_OK) {
+        if (is_rejected_by_policy(rc, session)) {
+            testcase_skip("Key generation is not allowed by policy");
+            goto testcase_cleanup;
+        }
+        testcase_fail("C_GenerateKey() rc = %s", p11_get_ckr(rc));
+        goto testcase_cleanup;
+    }
+
+    /* Secret key, explicit CKA_SENSITIVE=TRUE and CKA_EXTRACTABLE=FALSE */
+    wrapped_len = sizeof(wrapped);
+    rc = funcs->C_WrapKey(session, &wrap_mech, wrap_key, secret_key,
+                          wrapped, &wrapped_len);
+    if (rc != CKR_OK) {
+        testcase_fail("C_WrapKey() rc = %s", p11_get_ckr(rc));
+        goto testcase_cleanup;
+    }
+
+    rc = funcs->C_UnwrapKey(session, &wrap_mech, wrap_key, wrapped,
+                            wrapped_len, secret_unwrap_tmpl, 4, &unwrapped);
+    if (rc != CKR_OK) {
+        testcase_fail("C_UnwrapKey() rc = %s", p11_get_ckr(rc));
+        goto testcase_cleanup;
+    }
+
+    rc = check_unwrapped_key(session, unwrapped, TRUE, FALSE, "secret key");
+    if (rc != CKR_OK)
+        goto testcase_cleanup;
+
+    testcase_new_assertion();
+    rv = funcs->C_GetAttributeValue(session, unwrapped, &value_attr, 1);
+    if (rv != CKR_ATTRIBUTE_SENSITIVE) {
+        testcase_fail("C_GetAttributeValue(CKA_VALUE) rc = %s, expected "
+                      "CKR_ATTRIBUTE_SENSITIVE", p11_get_ckr(rv));
+        rc = CKR_FUNCTION_FAILED;
+        goto testcase_cleanup;
+    }
+    testcase_pass("value of the unwrapped sensitive key is not readable");
+
+    funcs->C_DestroyObject(session, unwrapped);
+    unwrapped = CK_INVALID_HANDLE;
+
+    /* Secret key, attributes omitted: the token defaults apply */
+    if (is_soft_token(SLOT_ID)) {
+        rc = funcs->C_UnwrapKey(session, &wrap_mech, wrap_key, wrapped,
+                                wrapped_len, secret_unwrap_tmpl, 2, &unwrapped);
+        if (rc != CKR_OK) {
+            testcase_fail("C_UnwrapKey() rc = %s", p11_get_ckr(rc));
+            goto testcase_cleanup;
+        }
+
+        rc = check_unwrapped_key(session, unwrapped, FALSE, TRUE,
+                                 "secret key, attributes omitted");
+        if (rc != CKR_OK)
+            goto testcase_cleanup;
+
+        funcs->C_DestroyObject(session, unwrapped);
+        unwrapped = CK_INVALID_HANDLE;
+    }
+
+    /* Private key, explicit CKA_SENSITIVE=TRUE and CKA_EXTRACTABLE=FALSE */
+    if (!mech_supported(SLOT_ID, CKM_RSA_PKCS_KEY_PAIR_GEN)) {
+        testcase_skip("Skip private key test as CKM_RSA_PKCS_KEY_PAIR_GEN "
+                      "not supported");
+        goto testcase_cleanup;
+    }
+
+    rc = funcs->C_GenerateKeyPair(session, &rsa_keygen_mech, publ_key_tmpl, 2,
+                                  priv_key_tmpl, 1, &publ_key, &priv_key);
+    if (rc != CKR_OK) {
+        if (is_rejected_by_policy(rc, session)) {
+            testcase_skip("Key generation is not allowed by policy");
+            goto testcase_cleanup;
+        }
+        testcase_fail("C_GenerateKeyPair() rc = %s", p11_get_ckr(rc));
+        goto testcase_cleanup;
+    }
+
+    wrapped_len = sizeof(wrapped);
+    rc = funcs->C_WrapKey(session, &wrap_mech, wrap_key, priv_key,
+                          wrapped, &wrapped_len);
+    if (rc != CKR_OK) {
+        testcase_fail("C_WrapKey() rc = %s", p11_get_ckr(rc));
+        goto testcase_cleanup;
+    }
+
+    rc = funcs->C_UnwrapKey(session, &wrap_mech, wrap_key, wrapped,
+                            wrapped_len, priv_unwrap_tmpl, 4, &unwrapped);
+    if (rc != CKR_OK) {
+        testcase_fail("C_UnwrapKey() rc = %s", p11_get_ckr(rc));
+        goto testcase_cleanup;
+    }
+
+    rc = check_unwrapped_key(session, unwrapped, TRUE, FALSE, "private key");
+
+testcase_cleanup:
+    if (unwrapped != CK_INVALID_HANDLE)
+        funcs->C_DestroyObject(session, unwrapped);
+    if (priv_key != CK_INVALID_HANDLE)
+        funcs->C_DestroyObject(session, priv_key);
+    if (publ_key != CK_INVALID_HANDLE)
+        funcs->C_DestroyObject(session, publ_key);
+    if (secret_key != CK_INVALID_HANDLE)
+        funcs->C_DestroyObject(session, secret_key);
+    if (wrap_key != CK_INVALID_HANDLE)
+        funcs->C_DestroyObject(session, wrap_key);
+
+    testcase_user_logout();
+    rv = funcs->C_CloseSession(session);
+    if (rv != CKR_OK)
+        testcase_error("C_CloseSessions rv=%s", p11_get_ckr(rv));
+
+    return rc;
+}
+
 int main(int argc, char **argv)
 {
     int rc;
@@ -652,6 +869,7 @@ int main(int argc, char **argv)
     testcase_setup();
     rc = do_TestAttributes();
     rc = do_TestAttributesAESXTS();
+    rc = do_TestUnwrapAttributes();
     testcase_print_result();
 
     funcs->C_Finalize(NULL);
