@@ -3104,7 +3104,7 @@ CK_RV rsa_aes_key_wrap(STDLL_TokData_t *tokdata, SESSION *sess,
     CK_ULONG wrapped_aes_key_len = 0, wrapped_key_len = 0, total_len;
     CK_ULONG aes_key_size;
     CK_BBOOL ck_true = TRUE;
-    CK_BBOOL ck_false = TRUE;
+    CK_BBOOL ck_false = FALSE;
     CK_RV rc, rc2;
 
     CK_ATTRIBUTE aes_key_tmpl[] = {
@@ -3263,7 +3263,7 @@ CK_RV rsa_aes_key_unwrap(STDLL_TokData_t *tokdata, SESSION *sess,
     CK_OBJECT_CLASS rsa_key_class, aes_key_class = CKO_SECRET_KEY;
     CK_KEY_TYPE aes_key_type = CKK_AES;
     CK_BBOOL ck_true = TRUE;
-    CK_BBOOL ck_false = TRUE;
+    CK_BBOOL ck_false = FALSE;
     OBJECT *key_obj = NULL;
     CK_RV rc, rc2;
 
