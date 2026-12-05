@@ -274,7 +274,7 @@ CK_RV dh_encapsulate_key(STDLL_TokData_t *tokdata, SESSION *sess,
     OBJECT *gen_pub_key_obj = NULL;
     CK_ATTRIBUTE *gen_pub_key_value;
     CK_BBOOL ck_true = TRUE;
-    CK_BBOOL ck_false = TRUE;
+    CK_BBOOL ck_false = FALSE;
     CK_RV rc, rc2;
 
     CK_ATTRIBUTE dh_publ_key_tmpl[] = {

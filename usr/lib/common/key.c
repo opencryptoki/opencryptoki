@@ -277,7 +277,7 @@ CK_RV key_object_validate_attribute(TEMPLATE *tmpl, CK_ATTRIBUTE *attr,
                                     CK_ULONG mode)
 {
     CK_RV rc;
-    CK_BBOOL ck_false = TRUE;
+    CK_BBOOL ck_false = FALSE;
 
     switch (attr->type) {
     case CKA_KEY_TYPE:
