@@ -3187,6 +3187,7 @@ static CK_RV build_ep11_attrs(STDLL_TokData_t * tokdata, TEMPLATE *template,
     CK_RV rc;
     CK_ULONG value_len = 0;
     CK_KEY_TYPE key_type;
+    CK_BBOOL bool_value;
     struct endecap_combine_attrs_data combine_attr_data = { 0 };
 
     node = template->attribute_list;
@@ -3236,6 +3237,42 @@ static CK_RV build_ep11_attrs(STDLL_TokData_t * tokdata, TEMPLATE *template,
                 TRACE_ERROR("Adding attribute failed type=0x%lx rc=0x%lx\n",
                             attr->type, rc);
                 return rc;
+            }
+            break;
+        case CKA_ENCRYPT:
+        case CKA_VERIFY:
+        case CKA_VERIFY_RECOVER:
+            if (attr_applicable_for_ep11(tokdata, attr, ktype, class,
+                                         curve_type, mech)) {
+                if (attr->ulValueLen != sizeof(CK_BBOOL) ||
+                    attr->pValue == NULL) {
+                    TRACE_ERROR("%s\n",
+                                ock_err(ERR_ATTRIBUTE_VALUE_INVALID));
+                    return CKR_ATTRIBUTE_VALUE_INVALID;
+                }
+
+                /*
+                 * EP11 does not allow to restrict public RSA/DSA/EC keys
+                 * with CKA_VERIFY=FALSE and/or CKA_ENCRYPT=FALSE since it
+                 * can not technically enforce the restrictions. Therefore
+                 * override these attributes for the EP11 library, but keep
+                 * the original attribute values in the object.
+                 */
+                if (class == CKO_PUBLIC_KEY &&
+                    (ktype == CKK_EC || ktype == CKK_RSA ||
+                     ktype == CKK_DSA))
+                    bool_value = CK_TRUE;
+                else
+                    bool_value = *(CK_BBOOL *)attr->pValue;
+
+                rc = add_to_attribute_array(p_attrs, p_attrs_len,
+                                            attr->type, &bool_value,
+                                            sizeof(bool_value));
+                if (rc != CKR_OK) {
+                    TRACE_ERROR("Adding attribute failed type=0x%lx rc=0x%lx\n",
+                                attr->type, rc);
+                    return rc;
+                }
             }
             break;
         /* EP11 does not like empty (zero length) attributes of that types */
