@@ -46,6 +46,11 @@ else
     if [ "$CC" = "clang" ]; then
         PKGS="$PKGS clang"
     fi
+    if [[ "$CONFIG_OPTS" == *"--enable-sanitizer"* ]]; then
+        # configure links with -lasan and -lubsan, which needs the runtime
+        # libraries and the libgcc development package providing the .so links
+        PKGS="$PKGS libasan8 libubsan1 libgcc-$(gcc -dumpversion | cut -d. -f1)-dev"
+    fi
     if [ "$ARCH" != "x86_64" ]; then
         PKGS="$PKGS trousers libtspi-dev"
     fi
@@ -72,7 +77,7 @@ if [ -n "$LIBICA_GIT" ]; then
         unset CFLAGS
         cd "$LIBICA_DIR"
         ./bootstrap.sh
-        ./configure --enable-fips --silent
+        ./configure --enable-fips
         make -j "$(nproc)" V=0
         $SUDO make install
     )
