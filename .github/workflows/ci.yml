@@ -43,6 +43,12 @@ jobs:
             cc: gcc
             config: --enable-swtok --enable-icsftok --enable-ccatok --enable-testcases --with-systemd
             cflags: -O3 -Wno-clobbered -Werror
+          - name: linux-i686-gcc-unit-tests-only
+            runner: ubuntu-26.04
+            cc: gcc
+            config: --host=i686-linux-gnu --enable-swtok --enable-icsftok --enable-ccatok --enable-testcases --with-systemd
+            cflags: -O3 -Wno-clobbered -Werror
+            run_testcases: 0
           - name: linux-arm64-clang
             runner: ubuntu-26.04-arm
             cc: clang
@@ -60,6 +66,7 @@ jobs:
           CC: ${{ matrix.cc }}
           CFLAGS: ${{ matrix.cflags }}
           CONFIG_OPTS: ${{ matrix.config }}
+          RUN_TESTCASES: ${{ matrix.run_testcases }}
         run: bash .github/scripts/ci-build-test.sh
 
   # ppc64le and s390x are available as native runners provided by
@@ -106,6 +113,7 @@ jobs:
           CFLAGS: ${{ matrix.cflags }}
           CONFIG_OPTS: ${{ matrix.config }}
           LIBICA_GIT: ${{ matrix.libica_git }}
+          RUN_TESTCASES: ${{ matrix.run_testcases }}
         run: bash .github/scripts/ci-build-test.sh
 
   # Distros without native runner support (e.g. OpenSSL 1.1.1 on Ubuntu 20.04)
@@ -118,7 +126,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: linux-s390x-gcc-openssl-1.1.1
+          - name: linux-s390x-gcc-openssl-1.1.1-unit-tests-only
             arch: s390x
             distro: ubuntu20.04
             cc: gcc
