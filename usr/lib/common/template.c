@@ -780,9 +780,12 @@ static CK_RV attribute_array_flatten(CK_ATTRIBUTE_PTR array_attr,
                     return rc;
                 }
             } else {
-                memcpy(ptr, &attrs[i],
-                       sizeof(CK_ATTRIBUTE) + attrs[i].ulValueLen);
-                ptr += sizeof(CK_ATTRIBUTE) + attrs[i].ulValueLen;
+                memcpy(ptr, &attrs[i], sizeof(CK_ATTRIBUTE));
+                ptr += sizeof(CK_ATTRIBUTE);
+                if (attrs[i].ulValueLen > 0) {
+                    memcpy(ptr, attrs[i].pValue, attrs[i].ulValueLen);
+                    ptr += attrs[i].ulValueLen;
+                }
             }
         }
     } else {
