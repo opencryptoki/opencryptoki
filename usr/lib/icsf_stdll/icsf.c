@@ -1211,8 +1211,9 @@ int icsf_list_tokens(LDAP * ld, int *reason, struct icsf_token_record *previous,
     /* Parse result */
     if (bv_list == NULL || bv_list->bv_val == NULL ||
         bv_list->bv_len < list_len) {
-        TRACE_ERROR("Token list too short: bv_len=%zu expected=%zu\n",
-                    bv_list ? bv_list->bv_len : 0, list_len);
+        TRACE_ERROR("Token list too short: bv_len=%lu expected=%lu\n",
+                    bv_list ? (unsigned long)bv_list->bv_len : 0UL,
+                    (unsigned long)list_len);
         rc = -1;
         goto cleanup;
     }
@@ -1429,8 +1430,9 @@ int icsf_list_objects(LDAP * ld, int *reason, const char *token_name,
     /* Parse result */
     if (bv_list == NULL || bv_list->bv_val == NULL ||
         bv_list->bv_len < list_len) {
-        TRACE_ERROR("Object list too short: bv_len=%zu expected=%zu\n",
-                    bv_list ? bv_list->bv_len : 0, list_len);
+        TRACE_ERROR("Object list too short: bv_len=%lu expected=%lu\n",
+                    bv_list ? (unsigned long)bv_list->bv_len : 0UL,
+                    (unsigned long)list_len);
         rc = -1;
         goto cleanup;
     }
@@ -2826,8 +2828,9 @@ int icsf_hmac_sign(LDAP * ld, int *reason, struct icsf_object_record *key,
 
     /* copy the chained data even if not using it */
     if (bvChain.bv_len > *chain_data_len) {
-        TRACE_ERROR("Chain data longer than expected: %zu (max %zu)\n",
-                    bvChain.bv_len, *chain_data_len);
+        TRACE_ERROR("Chain data longer than expected: %lu (max %lu)\n",
+                    (unsigned long)bvChain.bv_len,
+                    (unsigned long)*chain_data_len);
         rc = -1;
         goto done;
     }
@@ -2839,8 +2842,10 @@ int icsf_hmac_sign(LDAP * ld, int *reason, struct icsf_object_record *key,
         *hmac_len = (size_t)hmac_length;
     } else {
         if ((size_t)hmac_length > *hmac_len || bvHmac.bv_len > *hmac_len) {
-            TRACE_ERROR("HMAC longer than buffer: length=%d bv_len=%zu buf=%zu\n",
-                        hmac_length, bvHmac.bv_len, *hmac_len);
+            TRACE_ERROR("HMAC longer than buffer: length=%d bv_len=%lu "
+                        "buf=%lu\n",
+                        hmac_length, (unsigned long)bvHmac.bv_len,
+                        (unsigned long)*hmac_len);
             *hmac_len = (size_t)hmac_length > bvHmac.bv_len ?
                         (size_t)hmac_length : bvHmac.bv_len;
             if (reason)
@@ -2967,8 +2972,9 @@ int icsf_hmac_verify(LDAP * ld, int *reason, struct icsf_object_record *key,
 
     /* if chaining, copy the chained data */
     if (bvChain.bv_len > *chain_data_len) {
-        TRACE_ERROR("Chain data longer than expected: %zu (max %zu)\n",
-                    bvChain.bv_len, *chain_data_len);
+        TRACE_ERROR("Chain data longer than expected: %lu (max %lu)\n",
+                    (unsigned long)bvChain.bv_len,
+                    (unsigned long)*chain_data_len);
         rc = -1;
         goto done;
     }
@@ -3308,8 +3314,9 @@ int icsf_hash_signverify(LDAP * ld, int *reason, struct icsf_object_record *key,
     /* copy the chained data when required */
     if (chain_data != NULL && chain_data_len != NULL) {
         if (bvChain.bv_len > *chain_data_len) {
-            TRACE_ERROR("Chain data longer than expected: %zu (max %zu)\n",
-                        bvChain.bv_len, *chain_data_len);
+            TRACE_ERROR("Chain data longer than expected: %lu (max %lu)\n",
+                        (unsigned long)bvChain.bv_len,
+                        (unsigned long)*chain_data_len);
             rc = -1;
             goto done;
         }
