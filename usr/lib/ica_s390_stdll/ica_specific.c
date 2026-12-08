@@ -675,10 +675,12 @@ CK_RV token_specific_init(STDLL_TokData_t *tokdata, CK_SLOT_ID SlotNumber,
 
 out:
     if (rc != CKR_OK) {
+#ifndef WITH_SANITIZER
         if (p_ica_cleanup != NULL)
             p_ica_cleanup();
         if (ica_data->libica_dso != NULL)
             dlclose(ica_data->libica_dso);
+#endif
         free(ica_data);
         tokdata->private_data = NULL;
     }
@@ -693,10 +695,14 @@ CK_RV token_specific_final(STDLL_TokData_t *tokdata,
     TRACE_INFO("ica %s running\n", __func__);
     ica_close_adapter(ica_data->adapter_handle);
 
+#ifndef WITH_SANITIZER
     if (p_ica_cleanup != NULL && !in_fork_initializer)
         p_ica_cleanup();
     if (ica_data->libica_dso != NULL && !in_fork_initializer)
         dlclose(ica_data->libica_dso);
+#else
+    UNUSED(in_fork_initializer);
+#endif
 
     free(tokdata->mech_list);
     free(ica_data);

@@ -4020,12 +4020,16 @@ CK_RV ep11tok_final(STDLL_TokData_t * tokdata, CK_BBOOL in_fork_initializer)
             pthread_mutex_destroy(&ep11_data->session_mutex);
         pthread_mutex_destroy(&ep11_data->pkey_mutex);
         free_cp_config(ep11_data->cp_config);
+#ifndef WITH_SANITIZER
         if (ep11_data->libica.ica_cleanup != NULL && !in_fork_initializer)
             ep11_data->libica.ica_cleanup();
         if (ep11_data->libica.library != NULL && !in_fork_initializer)
             dlclose(ep11_data->libica.library);
         if (ep11_data->lib_ep11 != NULL && !in_fork_initializer)
             dlclose(ep11_data->lib_ep11);
+#else
+        UNUSED(in_fork_initializer);
+#endif
         if (ep11_data->mk_change_apqns != NULL)
             free(ep11_data->mk_change_apqns);
         free(ep11_data);
