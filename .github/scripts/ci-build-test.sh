@@ -31,24 +31,34 @@ CC="${CC:-gcc}"
 RUN_TESTCASES="${RUN_TESTCASES:-1}"
 
 echo "::group::Install dependencies"
-PKGS="build-essential autoconf automake libtool pkg-config flex bison \
-      libssl-dev openssl expect libldap2-dev wget libudev-dev \
-      autoconf-archive libcap-dev pv curl jq sudo procps psmisc python3"
-if [ "$CC" = "clang" ]; then
-    PKGS="$PKGS clang"
-fi
-if [ "$ARCH" != "x86_64" ]; then
-    PKGS="$PKGS trousers libtspi-dev"
-fi
-if [ "$ARCH" = "s390x" ] && [ -z "$LIBICA_GIT" ]; then
-    if [ "$VERSION_ID" = "20.04" ]; then
-        PKGS="$PKGS libica3 libica-dev"
-    else
-        PKGS="$PKGS libica4 libica-dev"
+if [[ "$CONFIG_OPTS" == *"--host=i686"* ]] || [[ "$CONFIG_OPTS" == *"--host=i386"* ]]; then
+    $SUDO dpkg --add-architecture i386
+    $SUDO apt-get -qq update
+    PKGS="build-essential gcc-multilib autoconf automake libtool pkg-config flex bison \
+          libssl-dev:i386 openssl expect libldap-dev:i386 wget libudev-dev:i386 \
+          autoconf-archive libcap-dev:i386 pv curl jq sudo procps psmisc python3"
+    export PKG_CONFIG_PATH="/usr/lib/i386-linux-gnu/pkgconfig"
+    $SUDO apt-get install -y --no-install-recommends $PKGS
+else
+    PKGS="build-essential autoconf automake libtool pkg-config flex bison \
+          libssl-dev openssl expect libldap2-dev wget libudev-dev \
+          autoconf-archive libcap-dev pv curl jq sudo procps psmisc python3"
+    if [ "$CC" = "clang" ]; then
+        PKGS="$PKGS clang"
     fi
+    if [ "$ARCH" != "x86_64" ]; then
+        PKGS="$PKGS trousers libtspi-dev"
+    fi
+    if [ "$ARCH" = "s390x" ] && [ -z "$LIBICA_GIT" ]; then
+        if [ "$VERSION_ID" = "20.04" ]; then
+            PKGS="$PKGS libica3 libica-dev"
+        else
+            PKGS="$PKGS libica4 libica-dev"
+        fi
+    fi
+    $SUDO apt-get -qq update
+    $SUDO apt-get install -y --no-install-recommends $PKGS
 fi
-$SUDO apt-get -qq update
-$SUDO apt-get install -y --no-install-recommends $PKGS
 echo "::endgroup::"
 
 export CC
@@ -88,6 +98,8 @@ if [ "$RUN_TESTCASES" != "1" ]; then
     echo "::group::make check"
     make check V=0
     echo "::endgroup::"
+    echo "Skipping install and testcases (RUN_TESTCASES=$RUN_TESTCASES)"
+    exit 0
 fi
 
 echo "::group::Install and start pkcsslotd"
@@ -99,18 +111,13 @@ if ! $SUDO pkcsconf -i; then
     echo "pkcsconf failed, diagnostics follow"
     ps -ef | grep '[p]kcsslotd' || echo "pkcsslotd is NOT running"
     ipcs -m || true
-    ls -la /run/opencryptoki /usr/local/var/lock/opencryptoki || true
-    ls -la /usr/local/var/log/opencryptoki || true
+    $SUDO ls -la /run/opencryptoki /usr/local/var/lock/opencryptoki || true
+    $SUDO ls -la /usr/local/var/log/opencryptoki || true
     exit 1
 fi
 $SUDO pkcsconf -s
 $SUDO pkcsconf -t
 echo "::endgroup::"
-
-if [ "$RUN_TESTCASES" != "1" ]; then
-    echo "Skipping testcases (RUN_TESTCASES=$RUN_TESTCASES)"
-    exit 0
-fi
 
 # Run all tests even if one step fails, and report the combined result.
 rc=0
