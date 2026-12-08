@@ -62,8 +62,54 @@ jobs:
           CONFIG_OPTS: ${{ matrix.config }}
         run: bash .github/scripts/ci-build-test.sh
 
-  # GitHub has no hosted s390x / ppc64le runners. Run these under QEMU user
-  # emulation inside a container of the target architecture.
+  # ppc64le and s390x are available as native runners provided by
+  # https://github.com/IBM/actionspz. These runners are only enabled for the
+  # main repository, so skip these jobs elsewhere (e.g. in forks), where they
+  # would otherwise wait forever for a runner. This needs a separate job, since
+  # a job level 'if' can not evaluate matrix values.
+  native-ibm:
+    if: github.repository == 'opencryptoki/opencryptoki'
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-ppc64le-clang
+            runner: ubuntu-26.04-ppc64le-p10
+            cc: clang
+            config: --enable-swtok --enable-icsftok --enable-ccatok --enable-tpmtok --enable-testcases --with-systemd
+            cflags: -O3 -Werror
+          - name: linux-ppc64le-gcc
+            runner: ubuntu-26.04-ppc64le-p10
+            cc: gcc
+            config: --enable-swtok --enable-icsftok --enable-ccatok --enable-tpmtok --enable-testcases --with-systemd
+            cflags: -O3 -Wno-clobbered -Werror -DDEBUG
+          - name: linux-s390x-clang
+            runner: ubuntu-26.04-s390x
+            libica_git: https://github.com/opencryptoki/libica.git
+            cc: clang
+            config: --enable-swtok --enable-icsftok --enable-ccatok --enable-tpmtok --enable-icatok --enable-ep11tok --enable-testcases --with-systemd
+            cflags: -O3 -Werror -DDEBUG
+          - name: linux-s390x-gcc
+            runner: ubuntu-26.04-s390x
+            libica_git: https://github.com/opencryptoki/libica.git
+            cc: gcc
+            config: --enable-swtok --enable-icsftok --enable-ccatok --enable-tpmtok --enable-icatok --enable-ep11tok --enable-testcases --with-systemd
+            cflags: -O3 -Wno-clobbered -Werror
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and test
+        env:
+          CC: ${{ matrix.cc }}
+          CFLAGS: ${{ matrix.cflags }}
+          CONFIG_OPTS: ${{ matrix.config }}
+          LIBICA_GIT: ${{ matrix.libica_git }}
+        run: bash .github/scripts/ci-build-test.sh
+
+  # Distros without native runner support (e.g. OpenSSL 1.1.1 on Ubuntu 20.04)
+  # run under QEMU user emulation inside a container of the target architecture.
   emulated:
     name: ${{ matrix.name }}
     runs-on: ubuntu-26.04
@@ -72,30 +118,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: linux-ppc64le-clang
-            arch: ppc64le
-            distro: ubuntu_latest
-            cc: clang
-            config: --enable-swtok --enable-icsftok --enable-ccatok --enable-tpmtok --enable-testcases --with-systemd
-            cflags: -O3 -Werror
-          - name: linux-ppc64le-gcc
-            arch: ppc64le
-            distro: ubuntu_latest
-            cc: gcc
-            config: --enable-swtok --enable-icsftok --enable-ccatok --enable-tpmtok --enable-testcases --with-systemd
-            cflags: -O3 -Wno-clobbered -Werror -DDEBUG
-          - name: linux-s390x-clang
-            arch: s390x
-            distro: ubuntu_latest
-            cc: clang
-            config: --enable-swtok --enable-icsftok --enable-ccatok --enable-tpmtok --enable-icatok --enable-ep11tok --enable-testcases --with-systemd
-            cflags: -O3 -Werror -DDEBUG
-          - name: linux-s390x-gcc
-            arch: s390x
-            distro: ubuntu_latest
-            cc: gcc
-            config: --enable-swtok --enable-icsftok --enable-ccatok --enable-tpmtok --enable-icatok --enable-ep11tok --enable-testcases --with-systemd
-            cflags: -O3 -Wno-clobbered -Werror
           - name: linux-s390x-gcc-openssl-1.1.1
             arch: s390x
             distro: ubuntu20.04

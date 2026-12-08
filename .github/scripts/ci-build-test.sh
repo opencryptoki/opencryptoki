@@ -10,6 +10,9 @@
 # Optional environment variables:
 #   CC            compiler to use (gcc or clang)
 #   CFLAGS        compiler flags
+#   LIBICA_GIT    git URL of libica; if set, libica is built from source and
+#                 installed instead of using the distribution's libica
+#                 packages, and openCryptoki is configured with --with-libica
 #   RUN_TESTCASES set to 0 to skip the (slow) make ci-installcheck tests; only
 #                 'make check' is run in that case
 
@@ -37,7 +40,7 @@ fi
 if [ "$ARCH" != "x86_64" ]; then
     PKGS="$PKGS trousers libtspi-dev"
 fi
-if [ "$ARCH" = "s390x" ]; then
+if [ "$ARCH" = "s390x" ] && [ -z "$LIBICA_GIT" ]; then
     if [ "$VERSION_ID" = "20.04" ]; then
         PKGS="$PKGS libica3 libica-dev"
     else
@@ -49,6 +52,25 @@ $SUDO apt-get install -y --no-install-recommends $PKGS
 echo "::endgroup::"
 
 export CC
+
+if [ -n "$LIBICA_GIT" ]; then
+    echo "::group::Build and install libica"
+    LIBICA_DIR="$(mktemp -d)/libica"
+    git clone --depth 1 "$LIBICA_GIT" "$LIBICA_DIR"
+    # Don't apply the openCryptoki CFLAGS (e.g. -Werror) to libica
+    (
+        unset CFLAGS
+        cd "$LIBICA_DIR"
+        ./bootstrap.sh
+        ./configure --enable-fips --silent
+        make -j "$(nproc)" V=0
+        $SUDO make install
+    )
+    $SUDO ldconfig
+    # --with-libica expects the libica build directory
+    CONFIG_OPTS="$CONFIG_OPTS --with-libica=$LIBICA_DIR"
+    echo "::endgroup::"
+fi
 
 echo "::group::Bootstrap"
 ./bootstrap.sh
