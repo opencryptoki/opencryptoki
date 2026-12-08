@@ -105,6 +105,12 @@ jobs:
             cc: gcc
             config: --enable-swtok --enable-icsftok --enable-ccatok --enable-tpmtok --enable-icatok --enable-ep11tok --enable-testcases --with-systemd
             cflags: -O3 -Wno-clobbered -Werror
+          - name: linux-s390x-gcc-sanitizer
+            runner: ubuntu-26.04-s390x
+            libica_git: https://github.com/opencryptoki/libica.git
+            cc: gcc
+            config: --enable-swtok --enable-icsftok --enable-ccatok --enable-tpmtok --enable-icatok --enable-ep11tok --enable-testcases --with-systemd --enable-sanitizer
+            cflags: -Wno-clobbered
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build and test
