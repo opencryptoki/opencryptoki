@@ -941,7 +941,7 @@ static CK_RV attribute_array_unflatten(CK_BYTE **buf, CK_ULONG buf_len,
 
             a2 = (CK_ATTRIBUTE *)ptr;
 
-            if (buf_len < sizeof(CK_ATTRIBUTE) + a2->ulValueLen) {
+            if (a2->ulValueLen > buf_len - sizeof(CK_ATTRIBUTE)) {
                 rc = CKR_FUNCTION_FAILED;
                 goto error;
             }
@@ -1103,7 +1103,8 @@ CK_RV template_unflatten_withSize(TEMPLATE **new_tmpl, CK_BYTE *buf,
     ptr = buf;
     for (i = 0; i < count; i++) {
         if (long_len == 4) {
-            if (((ptr + sizeof(CK_ATTRIBUTE)) > (buf + buf_size))) {
+            if ((CK_ULONG)(ptr - buf) > buf_size ||
+                buf_size - (CK_ULONG)(ptr - buf) < sizeof(CK_ATTRIBUTE)) {
                 template_free(tmpl);
                 return CKR_FUNCTION_FAILED;
             }
@@ -1111,8 +1112,8 @@ CK_RV template_unflatten_withSize(TEMPLATE **new_tmpl, CK_BYTE *buf,
             a1 = (CK_ATTRIBUTE *) ptr;
 
             if (is_attribute_attr_array(a1->type)) {
-                if ((ptr + sizeof(CK_ATTRIBUTE) + a1->ulValueLen ) >
-                                                     (buf + buf_size)) {
+                if (a1->ulValueLen >
+                    buf_size - (CK_ULONG)(ptr - buf) - sizeof(CK_ATTRIBUTE)) {
                     template_free(tmpl);
                     return CKR_FUNCTION_FAILED;
                 }
@@ -1148,13 +1149,14 @@ CK_RV template_unflatten_withSize(TEMPLATE **new_tmpl, CK_BYTE *buf,
                 goto add_it;
             }
 
-            len = sizeof(CK_ATTRIBUTE) + a1->ulValueLen;
-
             /* Make sure it doesn't get overrun the input buffer */
-            if ((((unsigned char *)a1 + len) > (buf + buf_size))) {
+            if (a1->ulValueLen >
+                buf_size - (CK_ULONG)(ptr - buf) - sizeof(CK_ATTRIBUTE)) {
                 template_free(tmpl);
                 return CKR_FUNCTION_FAILED;
             }
+
+            len = sizeof(CK_ATTRIBUTE) + a1->ulValueLen;
 
             a2 = (CK_ATTRIBUTE *) malloc(len);
             if (!a2) {
