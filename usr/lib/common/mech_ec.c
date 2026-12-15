@@ -1205,7 +1205,7 @@ CK_RV ecdh_pkcs_derive(STDLL_TokData_t *tokdata, SESSION *sess,
      * strictly greater than key_len, i.e.:
      *   derived_key_len = (key_len / kdf_digest_len + 1) * kdf_digest_len
      */
-    if (key_len > ULONG_MAX - (kdf_digest_len - 1)) {
+    if (key_len > ULONG_MAX - kdf_digest_len) {
         TRACE_ERROR("derived key length overflow\n");
         rc = CKR_KEY_SIZE_RANGE;
         goto end;
