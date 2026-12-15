@@ -9126,7 +9126,12 @@ static CK_RV openssl_specific_pqc_kem_with_ecdh(STDLL_TokData_t *tokdata,
     CK_BYTE *value = NULL;
     CK_ULONG value_len;
     CK_BBOOL value_allocated = FALSE;
-    CK_MECHANISM ecdh_mech = { CKM_ECDH1_DERIVE, NULL, 0 };
+    CK_ECDH1_DERIVE_PARAMS ecdh_params = { 0 };
+    CK_MECHANISM ecdh_mech = { CKM_ECDH1_DERIVE, &ecdh_params,
+                               sizeof(ecdh_params) };
+    CK_OBJECT_CLASS ec_key_class;
+    CK_KEY_TYPE ec_key_type;
+    CK_BBOOL flag;
 
     if (base_key_type != CKK_IBM_ML_KEM) {
         TRACE_ERROR("%s\n", ock_err(ERR_KEY_TYPE_INCONSISTENT));
@@ -9200,6 +9205,48 @@ static CK_RV openssl_specific_pqc_kem_with_ecdh(STDLL_TokData_t *tokdata,
         TRACE_ERROR("Failed to acquire EC private key from handle.\n");
         if (rc == CKR_OBJECT_HANDLE_INVALID)
             rc = CKR_KEY_HANDLE_INVALID;
+        goto out;
+    }
+
+    if (!template_get_class(ec_key_object->template, &ec_key_class,
+                            &ec_key_type)) {
+        TRACE_ERROR("Could not find CKA_CLASS in the EC key\n");
+        rc = CKR_TEMPLATE_INCOMPLETE;
+        goto out;
+    }
+
+    if (ec_key_class != CKO_PRIVATE_KEY || ec_key_type != CKK_EC) {
+        TRACE_ERROR("%s\n", ock_err(ERR_KEY_TYPE_INCONSISTENT));
+        rc = CKR_KEY_TYPE_INCONSISTENT;
+        goto out;
+    }
+
+    ecdh_params.kdf = kem_params->kdf;
+    ecdh_params.pPublicData = kem_params->pPublicData;
+    ecdh_params.ulPublicDataLen = kem_params->ulPublicDataLen;
+    ecdh_params.pSharedData = kem_params->pSharedData;
+    ecdh_params.ulSharedDataLen = kem_params->ulSharedDataLen;
+
+    rc = tokdata->policy->is_mech_allowed(tokdata->policy, &ecdh_mech,
+                                          &ec_key_object->strength,
+                                          POLICY_CHECK_DERIVE, sess);
+    if (rc != CKR_OK) {
+        TRACE_ERROR("POLICY VIOLATION: derive key\n");
+        goto out;
+    }
+
+    if (!key_object_is_mechanism_allowed(ec_key_object->template,
+                                         ecdh_mech.mechanism)) {
+        TRACE_ERROR("Mechanism not allowed per CKA_ALLOWED_MECHANISMS.\n");
+        rc = CKR_MECHANISM_INVALID;
+        goto out;
+    }
+
+    rc = template_attribute_get_bool(ec_key_object->template, CKA_DERIVE,
+                                     &flag);
+    if (rc != CKR_OK || flag != TRUE) {
+        TRACE_ERROR("EC private key does not have CKA_DERIVE=TRUE.\n");
+        rc = CKR_KEY_FUNCTION_NOT_PERMITTED;
         goto out;
     }
 
