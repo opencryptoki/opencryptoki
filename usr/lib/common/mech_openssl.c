@@ -9024,6 +9024,12 @@ static CK_RV openssl_specific_pqc_kem(STDLL_TokData_t *tokdata, SESSION *sess,
 
         value_len = derived_keylen;
 
+        if (value_len > ULONG_MAX - kdf_digest_len) {
+            TRACE_ERROR("%s\n", ock_err(ERR_KEY_SIZE_RANGE));
+            rc = CKR_KEY_SIZE_RANGE;
+            goto out;
+        }
+
         /* ckm_kdf_X9_63() needs a buffer of multiple of kdf digest length */
         derived_keylen = ((value_len / kdf_digest_len) + 1) * kdf_digest_len;
         value = malloc(derived_keylen);
@@ -9089,7 +9095,7 @@ out:
         free(secret);
     }
     if (value != NULL && value_allocated) {
-        OPENSSL_cleanse(value, value_len);
+        OPENSSL_cleanse(value, derived_keylen);
         free(value);
     }
     if (hybrid_key_object != NULL) {
@@ -9330,6 +9336,12 @@ static CK_RV openssl_specific_pqc_kem_with_ecdh(STDLL_TokData_t *tokdata,
 
         value_len = derived_keylen;
 
+        if (value_len > ULONG_MAX - kdf_digest_len) {
+            TRACE_ERROR("%s\n", ock_err(ERR_KEY_SIZE_RANGE));
+            rc = CKR_KEY_SIZE_RANGE;
+            goto out;
+        }
+
         /* ckm_kdf_X9_63() needs a buffer of multiple of kdf digest length */
         derived_keylen = ((value_len / kdf_digest_len) + 1) * kdf_digest_len;
         value = malloc(derived_keylen);
@@ -9400,7 +9412,7 @@ out:
         free(hybrid_secret);
     }
     if (value != NULL && value_allocated) {
-        OPENSSL_cleanse(value, value_len);
+        OPENSSL_cleanse(value, derived_keylen);
         free(value);
     }
     if (ec_key_object != NULL) {
