@@ -8682,6 +8682,9 @@ static CK_RV ep11tok_ml_kem_with_ecdh_mech_pre_process(
     CK_ULONG cslen = sizeof(csum);
     CK_BYTE *useblob;
     size_t useblobsize;
+    CK_OBJECT_CLASS ec_key_class;
+    CK_KEY_TYPE ec_key_type;
+    CK_BBOOL flag;
     CK_RV rc;
 
     ml_kem_params = mech->pParameter;
@@ -8736,6 +8739,19 @@ static CK_RV ep11tok_ml_kem_with_ecdh_mech_pre_process(
     if (rc != CKR_OK) {
         TRACE_ERROR("%s failed hSecret=0x%lx\n", __func__,
                     ml_kem_params->hECPrivateKey);
+        goto out;
+    }
+
+    if (!template_get_class(ec_key_obj->template, &ec_key_class,
+                            &ec_key_type)) {
+        TRACE_ERROR("Could not find CKA_CLASS in the EC key\n");
+        rc = CKR_TEMPLATE_INCOMPLETE;
+        goto out;
+    }
+
+    if (ec_key_class != CKO_PRIVATE_KEY || ec_key_type != CKK_EC) {
+        TRACE_ERROR("%s\n", ock_err(ERR_KEY_TYPE_INCONSISTENT));
+        rc = CKR_KEY_TYPE_INCONSISTENT;
         goto out;
     }
 
@@ -8798,6 +8814,13 @@ static CK_RV ep11tok_ml_kem_with_ecdh_mech_pre_process(
                                          ecdh_mech.mechanism)) {
         TRACE_ERROR("Mechanism not allowed per CKA_ALLOWED_MECHANISMS.\n");
         rc = CKR_MECHANISM_INVALID;
+        goto out;
+    }
+
+    rc = template_attribute_get_bool(ec_key_obj->template, CKA_DERIVE, &flag);
+    if (rc != CKR_OK || flag != TRUE) {
+        TRACE_ERROR("EC private key does not have CKA_DERIVE=TRUE.\n");
+        rc = CKR_KEY_FUNCTION_NOT_PERMITTED;
         goto out;
     }
 
