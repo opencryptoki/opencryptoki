@@ -11340,6 +11340,11 @@ static CK_RV cca_ibm_ml_kem_derive_with_ecdh(STDLL_TokData_t *tokdata,
     struct cca_hybrid_ecdh_data ecdh_hybrid_data;
     CK_ATTRIBUTE *base_opaque_attr = NULL;
     OBJECT *ec_key_obj = NULL;
+    CK_MECHANISM ecdh_mech = { CKM_ECDH1_DERIVE, &ecdh_params,
+                               sizeof(ecdh_params) };
+    CK_OBJECT_CLASS ec_key_class;
+    CK_KEY_TYPE ec_key_type;
+    CK_BBOOL flag;
     CK_RV rc;
 
     UNUSED(derived_keylen);
@@ -11379,24 +11384,81 @@ static CK_RV cca_ibm_ml_kem_derive_with_ecdh(STDLL_TokData_t *tokdata,
     }
     kem_params = mech->pParameter;
 
+    /*
+     * Get and verify the EC private key before doing any (expensive) CCA
+     * operations or writing any output.
+     */
+    rc = object_mgr_find_in_map1(tokdata, kem_params->hECPrivateKey,
+                                 &ec_key_obj, READ_LOCK);
+    if (rc != CKR_OK) {
+        TRACE_ERROR("Failed to acquire EC private key from handle.\n");
+        if (rc == CKR_OBJECT_HANDLE_INVALID)
+            rc = CKR_KEY_HANDLE_INVALID;
+        return rc;
+    }
+
+    if (!template_get_class(ec_key_obj->template, &ec_key_class,
+                            &ec_key_type)) {
+        TRACE_ERROR("Could not find CKA_CLASS in the EC key template\n");
+        rc = CKR_TEMPLATE_INCOMPLETE;
+        goto out;
+    }
+
+    if (ec_key_class != CKO_PRIVATE_KEY || ec_key_type != CKK_EC) {
+        TRACE_ERROR("%s\n", ock_err(ERR_KEY_TYPE_INCONSISTENT));
+        rc = CKR_KEY_TYPE_INCONSISTENT;
+        goto out;
+    }
+
+    ecdh_params.kdf = kem_params->kdf;
+    ecdh_params.pPublicData = kem_params->pPublicData;
+    ecdh_params.ulPublicDataLen = kem_params->ulPublicDataLen;
+    ecdh_params.pSharedData = kem_params->pSharedData;
+    ecdh_params.ulSharedDataLen = kem_params->ulSharedDataLen;
+
+    rc = tokdata->policy->is_mech_allowed(tokdata->policy, &ecdh_mech,
+                                          &ec_key_obj->strength,
+                                          POLICY_CHECK_DERIVE, sess);
+    if (rc != CKR_OK) {
+        TRACE_ERROR("POLICY VIOLATION: derive key\n");
+        goto out;
+    }
+
+    if (!key_object_is_mechanism_allowed(ec_key_obj->template,
+                                         ecdh_mech.mechanism)) {
+        TRACE_ERROR("Mechanism not allowed per CKA_ALLOWED_MECHANISMS.\n");
+        rc = CKR_MECHANISM_INVALID;
+        goto out;
+    }
+
+    rc = template_attribute_get_bool(ec_key_obj->template, CKA_DERIVE, &flag);
+    if (rc != CKR_OK || flag != TRUE) {
+        TRACE_ERROR("EC private key does not have CKA_DERIVE=TRUE.\n");
+        rc = CKR_KEY_FUNCTION_NOT_PERMITTED;
+        goto out;
+    }
+
     /* Perform Encapsuation/decapsulation */
     switch (kem_params->mode) {
     case CK_IBM_ML_KEM_ENCAPSULATE:
         if (base_key_class != CKO_PUBLIC_KEY) {
             TRACE_ERROR("%s\n", ock_err(ERR_KEY_TYPE_INCONSISTENT));
-            return CKR_KEY_TYPE_INCONSISTENT;
+            rc = CKR_KEY_TYPE_INCONSISTENT;
+            goto out;
         }
 
         /* pCipher/ulCipherLen is output on encapsulate */
         if (kem_params->ulCipherLen > 0 && kem_params->pCipher == NULL) {
             TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_PARAM_INVALID));
-            return CKR_MECHANISM_PARAM_INVALID;
+            rc = CKR_MECHANISM_PARAM_INVALID;
+            goto out;
         }
 
         if (kem_params->pCipher == NULL ||
             kem_params->ulCipherLen < oid->len_info.ml_kem.ct_len) {
             kem_params->ulCipherLen = oid->len_info.ml_kem.ct_len;
-            return CKR_BUFFER_TOO_SMALL;
+            rc = CKR_BUFFER_TOO_SMALL;
+            goto out;
         }
 
         /* Generate a temporary AES-CIPHER key */
@@ -11404,7 +11466,7 @@ static CK_RV cca_ibm_ml_kem_derive_with_ecdh(STDLL_TokData_t *tokdata,
                                         (CK_ULONG *)&aes_key_token_len);
         if (rc != CKR_OK) {
             TRACE_ERROR("Failed to build CCA CIPHER key token");
-            return rc;
+            goto out;
         }
 
         rule_array_count = 2;
@@ -11431,7 +11493,8 @@ static CK_RV cca_ibm_ml_kem_derive_with_ecdh(STDLL_TokData_t *tokdata,
         if (return_code != CCA_SUCCESS) {
             TRACE_ERROR("CSNBKGN2(KEYGEN) failed. return:%ld, reason:%ld\n",
                         return_code, reason_code);
-            return CKR_FUNCTION_FAILED;
+            rc = CKR_FUNCTION_FAILED;
+            goto out;
         }
 
         /* Create and encrypt the random ML-KEM secret */
@@ -11459,44 +11522,32 @@ static CK_RV cca_ibm_ml_kem_derive_with_ecdh(STDLL_TokData_t *tokdata,
         if (return_code != CCA_SUCCESS) {
             TRACE_ERROR("CSNDPKE (QSA ENCRYPT) failed. return:%ld, "
                         "reason:%ld\n", return_code, reason_code);
-            return CKR_FUNCTION_FAILED;
+            rc = CKR_FUNCTION_FAILED;
+            goto out;
         }
         break;
     case CK_IBM_ML_KEM_DECAPSULATE:
         if (base_key_class != CKO_PRIVATE_KEY) {
             TRACE_ERROR("%s\n", ock_err(ERR_KEY_TYPE_INCONSISTENT));
-            return CKR_KEY_TYPE_INCONSISTENT;
+            rc = CKR_KEY_TYPE_INCONSISTENT;
+            goto out;
         }
 
         /* pCipher/ulCipherLen is input on decapsulate */
         if (kem_params->pCipher == NULL ||
             kem_params->ulCipherLen != oid->len_info.ml_kem.ct_len) {
             TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_PARAM_INVALID));
-            return CKR_MECHANISM_PARAM_INVALID;
+            rc = CKR_MECHANISM_PARAM_INVALID;
+            goto out;
         }
         break;
     default:
         TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_PARAM_INVALID));
-        return CKR_MECHANISM_PARAM_INVALID;
-    }
-
-    /* Get EC private key */
-    rc = object_mgr_find_in_map1(tokdata, kem_params->hECPrivateKey,
-                                 &ec_key_obj, READ_LOCK);
-    if (rc != CKR_OK) {
-        TRACE_ERROR("Failed to acquire EC private key from handle.\n");
-        if (rc == CKR_OBJECT_HANDLE_INVALID)
-            rc = CKR_KEY_HANDLE_INVALID;
-        return rc;
+        rc = CKR_MECHANISM_PARAM_INVALID;
+        goto out;
     }
 
     /* Perform ECDH */
-    ecdh_params.kdf = kem_params->kdf;
-    ecdh_params.pPublicData = kem_params->pPublicData;
-    ecdh_params.ulPublicDataLen = kem_params->ulPublicDataLen;
-    ecdh_params.pSharedData = kem_params->pSharedData;
-    ecdh_params.ulSharedDataLen = kem_params->ulSharedDataLen;
-
     switch (kem_params->mode) {
     case CK_IBM_ML_KEM_ENCAPSULATE:
         memcpy(ecdh_hybrid_data.rule, "IHKEYAES", CCA_KEYWORD_SIZE);
