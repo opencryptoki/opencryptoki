@@ -507,6 +507,8 @@ CK_RV run_EnDecapsulateMLKEMwithECDH(CK_SESSION_HANDLE session,
     CK_OBJECT_HANDLE secret_key2 = CK_INVALID_HANDLE;
     CK_OBJECT_HANDLE ec_priv_key = CK_INVALID_HANDLE;
     CK_OBJECT_HANDLE ec_pub_key = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE ec_priv_key_noderive = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE ec_pub_key_noderive = CK_INVALID_HANDLE;
     CK_RV rc;
 
     CK_OBJECT_CLASS class = CKO_SECRET_KEY;
@@ -526,6 +528,15 @@ CK_RV run_EnDecapsulateMLKEMwithECDH(CK_SESSION_HANDLE session,
         {CKA_EC_POINT, pubkey_value, sizeof(pubkey_value)},
     };
     CK_ULONG extr_tmpl_len = sizeof(extr_tmpl)/sizeof(CK_ATTRIBUTE);
+    CK_MECHANISM ec_keygen_mech = { CKM_EC_KEY_PAIR_GEN, NULL, 0 };
+    CK_ATTRIBUTE ec_pub_tmpl[] = {
+        { CKA_VERIFY, &true, sizeof(true) },
+        { CKA_EC_PARAMS, (CK_BYTE *)prime256v1, sizeof(prime256v1) },
+    };
+    CK_ATTRIBUTE ec_priv_tmpl[] = {
+        { CKA_SIGN, &true, sizeof(true) },
+        { CKA_DERIVE, &false, sizeof(false) },
+    };
 
     mech.mechanism = CKM_IBM_ML_KEM_WITH_ECDH;
     mech.ulParameterLen = sizeof(ml_kem_params);
@@ -666,6 +677,66 @@ CK_RV run_EnDecapsulateMLKEMwithECDH(CK_SESSION_HANDLE session,
         }
     }
 
+    /* Test that an EC private key without CKA_DERIVE=TRUE is rejected */
+    rc = funcs->C_GenerateKeyPair(session, &ec_keygen_mech,
+                                  ec_pub_tmpl,
+                                  sizeof(ec_pub_tmpl) / sizeof(CK_ATTRIBUTE),
+                                  ec_priv_tmpl,
+                                  sizeof(ec_priv_tmpl) / sizeof(CK_ATTRIBUTE),
+                                  &ec_pub_key_noderive, &ec_priv_key_noderive);
+    if (rc == CKR_OK) {
+        CK_OBJECT_HANDLE dummy_key = CK_INVALID_HANDLE;
+
+        /* Test encapsulation with non-derivable EC key */
+        memset(&ml_kem_params, 0, sizeof(ml_kem_params));
+        ml_kem_params.mode = CK_IBM_ML_KEM_ENCAPSULATE;
+        ml_kem_params.kdf = kdf;
+        ml_kem_params.pSharedData = (CK_BYTE *)pSharedData;
+        ml_kem_params.ulSharedDataLen = ulSharedDataLen;
+        ml_kem_params.hECPrivateKey = ec_priv_key_noderive;
+        ml_kem_params.pPublicData = extr_tmpl[0].pValue;
+        ml_kem_params.ulPublicDataLen = extr_tmpl[0].ulValueLen;
+        ml_kem_params.ulCipherLen = cipher_len;
+        ml_kem_params.pCipher = cipher;
+
+        rc = funcs->C_DeriveKey(session, &mech, publ_key, derive_tmpl,
+                                secret_tmpl_len, &dummy_key);
+        testcase_new_assertion();
+        if (rc != CKR_KEY_FUNCTION_NOT_PERMITTED) {
+            testcase_fail("C_DeriveKey (encapsulation) with CKA_DERIVE=FALSE EC key rc=%s (expected CKR_KEY_FUNCTION_NOT_PERMITTED)",
+                          p11_get_ckr(rc));
+        } else {
+            testcase_pass("*C_DeriveKey (encapsulation) with CKA_DERIVE=FALSE "
+                          "EC key correctly rejected.");
+        }
+        if (dummy_key != CK_INVALID_HANDLE)
+            funcs->C_DestroyObject(session, dummy_key);
+
+        /* Test decapsulation with non-derivable EC key */
+        dummy_key = CK_INVALID_HANDLE;
+        ml_kem_params.mode = CK_IBM_ML_KEM_DECAPSULATE;
+        rc = funcs->C_DeriveKey(session, &mech, priv_key, derive_tmpl,
+                                secret_tmpl_len, &dummy_key);
+        testcase_new_assertion();
+        if (rc != CKR_KEY_FUNCTION_NOT_PERMITTED) {
+            testcase_fail("C_DeriveKey (decapsulation) with CKA_DERIVE=FALSE EC key rc=%s (expected CKR_KEY_FUNCTION_NOT_PERMITTED)",
+                          p11_get_ckr(rc));
+        } else {
+            testcase_pass("*C_DeriveKey (decapsulation) with CKA_DERIVE=FALSE "
+                          "EC key correctly rejected.");
+        }
+        if (dummy_key != CK_INVALID_HANDLE)
+            funcs->C_DestroyObject(session, dummy_key);
+
+        funcs->C_DestroyObject(session, ec_pub_key_noderive);
+        ec_pub_key_noderive = CK_INVALID_HANDLE;
+        funcs->C_DestroyObject(session, ec_priv_key_noderive);
+        ec_priv_key_noderive = CK_INVALID_HANDLE;
+    } else {
+        testcase_notice("Skipping CKA_DERIVE=FALSE EC key test, "
+                        "C_GenerateKeyPair rc=%s", p11_get_ckr(rc));
+    }
+
     rc = CKR_OK;
 
 testcase_cleanup:
@@ -679,6 +750,10 @@ testcase_cleanup:
         funcs->C_DestroyObject(session, ec_priv_key);
     if (ec_pub_key != CK_INVALID_HANDLE)
         funcs->C_DestroyObject(session, ec_pub_key);
+    if (ec_priv_key_noderive != CK_INVALID_HANDLE)
+        funcs->C_DestroyObject(session, ec_priv_key_noderive);
+    if (ec_pub_key_noderive != CK_INVALID_HANDLE)
+        funcs->C_DestroyObject(session, ec_pub_key_noderive);
 
     return rc;
 }
