@@ -835,6 +835,377 @@ testcase_cleanup:
     return rc;
 }
 
+/*
+ * A template that specifies the same attribute more than once with different
+ * values is inconsistent and must be rejected with CKR_TEMPLATE_INCONSISTENT,
+ * while specifying the same value more than once is fine. This applies to
+ * simple attributes as well as to attributes with an attribute array value
+ * (e.g. CKA_UNWRAP_TEMPLATE). In particular it must not be possible to bypass
+ * the unwrapping key's CKA_UNWRAP_TEMPLATE by passing duplicate attributes
+ * to C_UnwrapKey().
+ */
+static CK_RV check_rc_f(const char *func, CK_RV rc, CK_RV expected,
+                        const char *what)
+{
+    testcase_new_assertion();
+    if (rc == expected) {
+        testcase_pass_f(func, "%s: rc = %s", what, p11_get_ckr(rc));
+        return CKR_OK;
+    }
+
+    testcase_fail_f(func, "%s: rc = %s, expected %s", what, p11_get_ckr(rc),
+                    p11_get_ckr(expected));
+    return CKR_FUNCTION_FAILED;
+}
+
+#define check_rc(_rc, _expected, _what) \
+    check_rc_f(__func__, _rc, _expected, _what)
+
+static void destroy_object(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE *obj)
+{
+    if (*obj != CK_INVALID_HANDLE)
+        funcs->C_DestroyObject(session, *obj);
+    *obj = CK_INVALID_HANDLE;
+}
+
+CK_RV do_TestDuplicateAttributes(void)
+{
+    CK_OBJECT_HANDLE kek = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE kek_nested_same = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE secret_key = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE unwrapped = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE data_obj = CK_INVALID_HANDLE;
+    CK_OBJECT_HANDLE new_obj = CK_INVALID_HANDLE;
+    CK_SESSION_HANDLE session;
+    CK_RV rc = 0, rv = 0, result = CKR_OK;
+    CK_FLAGS flags;
+    CK_BYTE user_pin[PKCS11_MAX_PIN_LEN];
+    CK_ULONG user_pin_len;
+    CK_BBOOL false = FALSE;
+    CK_BBOOL true = TRUE;
+    CK_ULONG key_len = 32;
+    CK_OBJECT_CLASS secret_class = CKO_SECRET_KEY;
+    CK_OBJECT_CLASS data_class = CKO_DATA;
+    CK_KEY_TYPE aes_type = CKK_AES;
+    CK_BYTE wrapped[4096], wrapped_nested_same[4096];
+    CK_ULONG wrapped_len, wrapped_nested_same_len;
+    CK_BYTE label1[] = "label1", label1b[] = "label1", label2[] = "label2";
+    CK_MECHANISM keygen_mech = { CKM_AES_KEY_GEN, NULL, 0 };
+    CK_BYTE iv[16] = { 0 };
+    CK_MECHANISM wrap_mech = { CKM_AES_CBC_PAD, iv, sizeof(iv) };
+
+    /* Contents of the CKA_UNWRAP_TEMPLATE attributes */
+    CK_ATTRIBUTE nested_ok[] = {
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_EXTRACTABLE, &false, sizeof(false)},
+    };
+    CK_ATTRIBUTE nested_other[] = {
+        {CKA_SENSITIVE, &false, sizeof(false)},
+        {CKA_EXTRACTABLE, &true, sizeof(true)},
+    };
+    CK_ATTRIBUTE nested_conflict[] = {
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_SENSITIVE, &false, sizeof(false)},
+        {CKA_EXTRACTABLE, &false, sizeof(false)},
+    };
+    CK_ATTRIBUTE nested_same[] = {
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_EXTRACTABLE, &false, sizeof(false)},
+    };
+
+    /* Templates to generate the key to wrap, and the unwrapping keys */
+    CK_ATTRIBUTE secret_key_tmpl[] = {
+        {CKA_VALUE_LEN, &key_len, sizeof(key_len)},
+        {CKA_EXTRACTABLE, &true, sizeof(true)},
+    };
+    CK_ATTRIBUTE kek_tmpl[] = {
+        {CKA_VALUE_LEN, &key_len, sizeof(key_len)},
+        {CKA_WRAP, &true, sizeof(true)},
+        {CKA_UNWRAP, &true, sizeof(true)},
+        {CKA_UNWRAP_TEMPLATE, nested_ok, sizeof(nested_ok)},
+    };
+    CK_ATTRIBUTE kek_nested_conflict_tmpl[] = {
+        {CKA_VALUE_LEN, &key_len, sizeof(key_len)},
+        {CKA_WRAP, &true, sizeof(true)},
+        {CKA_UNWRAP, &true, sizeof(true)},
+        {CKA_UNWRAP_TEMPLATE, nested_conflict, sizeof(nested_conflict)},
+    };
+    CK_ATTRIBUTE kek_nested_same_tmpl[] = {
+        {CKA_VALUE_LEN, &key_len, sizeof(key_len)},
+        {CKA_WRAP, &true, sizeof(true)},
+        {CKA_UNWRAP, &true, sizeof(true)},
+        {CKA_UNWRAP_TEMPLATE, nested_same, sizeof(nested_same)},
+    };
+    CK_ATTRIBUTE kek_array_conflict_tmpl[] = {
+        {CKA_VALUE_LEN, &key_len, sizeof(key_len)},
+        {CKA_WRAP, &true, sizeof(true)},
+        {CKA_UNWRAP, &true, sizeof(true)},
+        {CKA_UNWRAP_TEMPLATE, nested_ok, sizeof(nested_ok)},
+        {CKA_UNWRAP_TEMPLATE, nested_other, sizeof(nested_other)},
+    };
+
+    /*
+     * Unwrap templates. The unwrapping key's CKA_UNWRAP_TEMPLATE requires
+     * CKA_SENSITIVE=TRUE and CKA_EXTRACTABLE=FALSE.
+     */
+    CK_ATTRIBUTE unwrap_conflict[] = {
+        {CKA_CLASS, &secret_class, sizeof(secret_class)},
+        {CKA_KEY_TYPE, &aes_type, sizeof(aes_type)},
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_EXTRACTABLE, &false, sizeof(false)},
+        {CKA_SENSITIVE, &false, sizeof(false)},
+        {CKA_EXTRACTABLE, &true, sizeof(true)},
+    };
+    CK_ATTRIBUTE unwrap_conflict_rev[] = {
+        {CKA_CLASS, &secret_class, sizeof(secret_class)},
+        {CKA_KEY_TYPE, &aes_type, sizeof(aes_type)},
+        {CKA_SENSITIVE, &false, sizeof(false)},
+        {CKA_EXTRACTABLE, &true, sizeof(true)},
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_EXTRACTABLE, &false, sizeof(false)},
+    };
+    CK_ATTRIBUTE unwrap_same[] = {
+        {CKA_CLASS, &secret_class, sizeof(secret_class)},
+        {CKA_KEY_TYPE, &aes_type, sizeof(aes_type)},
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_EXTRACTABLE, &false, sizeof(false)},
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_EXTRACTABLE, &false, sizeof(false)},
+    };
+    CK_ATTRIBUTE unwrap_plain[] = {
+        {CKA_CLASS, &secret_class, sizeof(secret_class)},
+        {CKA_KEY_TYPE, &aes_type, sizeof(aes_type)},
+        {CKA_SENSITIVE, &true, sizeof(true)},
+        {CKA_EXTRACTABLE, &false, sizeof(false)},
+    };
+    CK_ATTRIBUTE value_attr = { CKA_VALUE, wrapped, sizeof(wrapped) };
+
+    /* Templates for objects not related to keys */
+    CK_ATTRIBUTE data_tmpl[] = {
+        {CKA_CLASS, &data_class, sizeof(data_class)},
+        {CKA_TOKEN, &false, sizeof(false)},
+        {CKA_LABEL, label1, sizeof(label1)},
+    };
+    CK_ATTRIBUTE data_conflict[] = {
+        {CKA_CLASS, &data_class, sizeof(data_class)},
+        {CKA_TOKEN, &false, sizeof(false)},
+        {CKA_LABEL, label1, sizeof(label1)},
+        {CKA_LABEL, label2, sizeof(label2)},
+    };
+    CK_ATTRIBUTE data_same[] = {
+        {CKA_CLASS, &data_class, sizeof(data_class)},
+        {CKA_TOKEN, &false, sizeof(false)},
+        {CKA_LABEL, label1, sizeof(label1)},
+        {CKA_LABEL, label1b, sizeof(label1b)},
+    };
+    CK_ATTRIBUTE set_conflict[] = {
+        {CKA_LABEL, label1, sizeof(label1)},
+        {CKA_LABEL, label2, sizeof(label2)},
+    };
+
+    testcase_begin("Templates with duplicate attributes");
+    testcase_rw_session();
+    testcase_user_login();
+
+    /* Duplicates in the template of simple, non-key objects */
+    rc = funcs->C_CreateObject(session, data_conflict, 4, &new_obj);
+    if (check_rc(rc, CKR_TEMPLATE_INCONSISTENT,
+                 "C_CreateObject, conflicting duplicates") != CKR_OK)
+        result = CKR_FUNCTION_FAILED;
+    destroy_object(session, &new_obj);
+
+    rc = funcs->C_CreateObject(session, data_same, 4, &data_obj);
+    if (check_rc(rc, CKR_OK, "C_CreateObject, same value duplicates") !=
+                                                                    CKR_OK) {
+        result = CKR_FUNCTION_FAILED;
+        data_obj = CK_INVALID_HANDLE;
+    }
+
+    if (data_obj != CK_INVALID_HANDLE) {
+        rc = funcs->C_SetAttributeValue(session, data_obj, set_conflict, 2);
+        if (check_rc(rc, CKR_TEMPLATE_INCONSISTENT,
+                     "C_SetAttributeValue, conflicting duplicates") != CKR_OK)
+            result = CKR_FUNCTION_FAILED;
+
+        rc = funcs->C_CopyObject(session, data_obj, data_conflict, 4, &new_obj);
+        if (check_rc(rc, CKR_TEMPLATE_INCONSISTENT,
+                     "C_CopyObject, conflicting duplicates") != CKR_OK)
+            result = CKR_FUNCTION_FAILED;
+        destroy_object(session, &new_obj);
+
+        destroy_object(session, &data_obj);
+    }
+
+    /* Make a plain object to verify that data_tmpl itself is fine */
+    rc = funcs->C_CreateObject(session, data_tmpl, 3, &data_obj);
+    if (check_rc(rc, CKR_OK, "C_CreateObject, no duplicates") != CKR_OK)
+        result = CKR_FUNCTION_FAILED;
+    destroy_object(session, &data_obj);
+
+    /* ICSF does not support array attributes like CKA_UNWRAP_TEMPLATE */
+    if (is_icsf_token(SLOT_ID)) {
+        testcase_skip("Skip array attribute tests as the slot doesn't "
+                      "support CKA_UNWRAP_TEMPLATE");
+        goto testcase_cleanup;
+    }
+
+    if (!mech_supported(SLOT_ID, CKM_AES_KEY_GEN)) {
+        testcase_skip("Skip array attribute tests as CKM_AES_KEY_GEN not "
+                      "supported");
+        goto testcase_cleanup;
+    }
+
+    /* Duplicates within, and of, the array attribute CKA_UNWRAP_TEMPLATE */
+    rc = funcs->C_GenerateKey(session, &keygen_mech, kek_nested_conflict_tmpl,
+                              4, &new_obj);
+    if (check_rc(rc, CKR_TEMPLATE_INCONSISTENT,
+                 "C_GenerateKey, conflicting duplicates in "
+                 "CKA_UNWRAP_TEMPLATE") != CKR_OK)
+        result = CKR_FUNCTION_FAILED;
+    destroy_object(session, &new_obj);
+
+    rc = funcs->C_GenerateKey(session, &keygen_mech, kek_array_conflict_tmpl,
+                              5, &new_obj);
+    if (check_rc(rc, CKR_TEMPLATE_INCONSISTENT,
+                 "C_GenerateKey, conflicting CKA_UNWRAP_TEMPLATE "
+                 "attributes") != CKR_OK)
+        result = CKR_FUNCTION_FAILED;
+    destroy_object(session, &new_obj);
+
+    /* Keys to wrap, and the unwrapping keys */
+    rc = funcs->C_GenerateKey(session, &keygen_mech, secret_key_tmpl, 2,
+                              &secret_key);
+    if (rc == CKR_OK)
+        rc = funcs->C_GenerateKey(session, &keygen_mech, kek_tmpl, 4, &kek);
+    if (rc == CKR_OK)
+        rc = funcs->C_GenerateKey(session, &keygen_mech, kek_nested_same_tmpl,
+                                  4, &kek_nested_same);
+    if (rc != CKR_OK) {
+        if (is_rejected_by_policy(rc, session)) {
+            testcase_skip("Key generation is not allowed by policy");
+            goto testcase_cleanup;
+        }
+        testcase_fail("C_GenerateKey() rc = %s", p11_get_ckr(rc));
+        result = CKR_FUNCTION_FAILED;
+        goto testcase_cleanup;
+    }
+    testcase_new_assertion();
+    testcase_pass("C_GenerateKey, same value duplicates in "
+                  "CKA_UNWRAP_TEMPLATE");
+
+    /* The remaining tests need to wrap and unwrap a key */
+    if (!mech_supported(SLOT_ID, CKM_AES_CBC_PAD) ||
+        !wrap_supported(SLOT_ID, wrap_mech) ||
+        !unwrap_supported(SLOT_ID, wrap_mech)) {
+        testcase_skip("Skip unwrap tests as CKM_AES_CBC_PAD is not supported "
+                      "for wrap and unwrap");
+        goto testcase_cleanup;
+    }
+
+    wrapped_len = sizeof(wrapped);
+    rc = funcs->C_WrapKey(session, &wrap_mech, kek, secret_key,
+                          wrapped, &wrapped_len);
+    if (rc == CKR_OK) {
+        wrapped_nested_same_len = sizeof(wrapped_nested_same);
+        rc = funcs->C_WrapKey(session, &wrap_mech, kek_nested_same,
+                              secret_key, wrapped_nested_same,
+                              &wrapped_nested_same_len);
+    }
+    if (rc != CKR_OK) {
+        testcase_fail("C_WrapKey() rc = %s", p11_get_ckr(rc));
+        result = CKR_FUNCTION_FAILED;
+        goto testcase_cleanup;
+    }
+
+    /*
+     * The unwrapping key's CKA_UNWRAP_TEMPLATE must not be bypassed by
+     * specifying CKA_SENSITIVE and CKA_EXTRACTABLE multiple times.
+     */
+    rc = funcs->C_UnwrapKey(session, &wrap_mech, kek, wrapped, wrapped_len,
+                            unwrap_conflict, 6, &unwrapped);
+    if (check_rc(rc, CKR_TEMPLATE_INCONSISTENT,
+                 "C_UnwrapKey, conflicting duplicates") != CKR_OK) {
+        result = CKR_FUNCTION_FAILED;
+        if (rc == CKR_OK) {
+            /* The unwrapping key's template requires a non-readable key */
+            testcase_new_assertion();
+            rv = funcs->C_GetAttributeValue(session, unwrapped, &value_attr, 1);
+            if (rv == CKR_OK)
+                testcase_fail("CKA_VALUE of key unwrapped with conflicting "
+                              "duplicates is readable");
+            else
+                testcase_pass("CKA_VALUE is not readable");
+        }
+    }
+    destroy_object(session, &unwrapped);
+
+    rc = funcs->C_UnwrapKey(session, &wrap_mech, kek, wrapped, wrapped_len,
+                            unwrap_conflict_rev, 6, &unwrapped);
+    if (check_rc(rc, CKR_TEMPLATE_INCONSISTENT,
+                 "C_UnwrapKey, conflicting duplicates in reverse order") !=
+                                                                    CKR_OK)
+        result = CKR_FUNCTION_FAILED;
+    destroy_object(session, &unwrapped);
+
+    /* Duplicates with the same values are fine */
+    rc = funcs->C_UnwrapKey(session, &wrap_mech, kek, wrapped, wrapped_len,
+                            unwrap_same, 6, &unwrapped);
+    if (check_rc(rc, CKR_OK, "C_UnwrapKey, same value duplicates") ==
+                                                                    CKR_OK) {
+        if (check_unwrapped_key(session, unwrapped, TRUE, FALSE,
+                                "same value duplicates") != CKR_OK)
+            result = CKR_FUNCTION_FAILED;
+    } else {
+        result = CKR_FUNCTION_FAILED;
+        unwrapped = CK_INVALID_HANDLE;
+    }
+    destroy_object(session, &unwrapped);
+
+    /* Duplicates with the same values in the unwrapping key's template */
+    rc = funcs->C_UnwrapKey(session, &wrap_mech, kek_nested_same,
+                            wrapped_nested_same, wrapped_nested_same_len,
+                            unwrap_plain, 4, &unwrapped);
+    if (check_rc(rc, CKR_OK, "C_UnwrapKey, same value duplicates in "
+                 "unwrapping key's CKA_UNWRAP_TEMPLATE") == CKR_OK) {
+        if (check_unwrapped_key(session, unwrapped, TRUE, FALSE,
+                                "same value duplicates in "
+                                "CKA_UNWRAP_TEMPLATE") != CKR_OK)
+            result = CKR_FUNCTION_FAILED;
+    } else {
+        result = CKR_FUNCTION_FAILED;
+        unwrapped = CK_INVALID_HANDLE;
+    }
+    destroy_object(session, &unwrapped);
+
+    /* Without duplicates the unwrap works as before */
+    rc = funcs->C_UnwrapKey(session, &wrap_mech, kek, wrapped, wrapped_len,
+                            unwrap_plain, 4, &unwrapped);
+    if (check_rc(rc, CKR_OK, "C_UnwrapKey, no duplicates") == CKR_OK) {
+        if (check_unwrapped_key(session, unwrapped, TRUE, FALSE,
+                                "no duplicates") != CKR_OK)
+            result = CKR_FUNCTION_FAILED;
+    } else {
+        result = CKR_FUNCTION_FAILED;
+        unwrapped = CK_INVALID_HANDLE;
+    }
+
+testcase_cleanup:
+    destroy_object(session, &unwrapped);
+    destroy_object(session, &new_obj);
+    destroy_object(session, &data_obj);
+    destroy_object(session, &secret_key);
+    destroy_object(session, &kek_nested_same);
+    destroy_object(session, &kek);
+
+    testcase_user_logout();
+    rv = funcs->C_CloseSession(session);
+    if (rv != CKR_OK)
+        testcase_error("C_CloseSessions rv=%s", p11_get_ckr(rv));
+
+    return result;
+}
+
 int main(int argc, char **argv)
 {
     int rc;
@@ -875,6 +1246,7 @@ int main(int argc, char **argv)
     rc = do_TestAttributes();
     rc = do_TestAttributesAESXTS();
     rc = do_TestUnwrapAttributes();
+    rc = do_TestDuplicateAttributes();
     testcase_print_result();
 
     funcs->C_Finalize(NULL);
