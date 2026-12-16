@@ -70,6 +70,11 @@ static CK_RV get_unique_id_str(char unique_id_str[2 * UNIQUE_ID_LEN + 1])
  *
  * blindly add the given attributes to the template. do no sanity checking
  * at this point. sanity checking will occur later.
+ *
+ * The only exception is that attributes specified multiple times with
+ * different values are rejected, since the attributes are added with
+ * "last one wins" semantics, while other checks of the application supplied
+ * template might look at the first occurrence only.
  */
 CK_RV template_add_attributes(TEMPLATE *tmpl, CK_ATTRIBUTE *pTemplate,
                               CK_ULONG ulCount)
@@ -77,6 +82,12 @@ CK_RV template_add_attributes(TEMPLATE *tmpl, CK_ATTRIBUTE *pTemplate,
     CK_ATTRIBUTE *attr = NULL;
     CK_RV rc;
     CK_ULONG i;
+
+    rc = check_attribute_array_duplicates(pTemplate, ulCount);
+    if (rc != CKR_OK) {
+        TRACE_DEVEL("check_attribute_array_duplicates failed.\n");
+        return rc;
+    }
 
     for (i = 0; i < ulCount; i++) {
         if (!is_attribute_defined(pTemplate[i].type)) {

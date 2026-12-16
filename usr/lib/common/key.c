@@ -444,6 +444,17 @@ CK_RV key_object_apply_template_attr(TEMPLATE *unwrap_tmpl,
     CK_ULONG num_apply_attrs, i;
     CK_RV rc;
 
+    /*
+     * The checks below look at the first occurrence of an attribute only, so
+     * reject templates that specify an attribute multiple times with
+     * different values.
+     */
+    rc = check_attribute_array_duplicates(attrs, attrs_count);
+    if (rc != CKR_OK) {
+        TRACE_DEVEL("check_attribute_array_duplicates failed.\n");
+        return rc;
+    }
+
     rc = dup_attribute_array(attrs, attrs_count, new_attrs, new_attrs_count);
     if (rc != CKR_OK) {
         TRACE_DEVEL("dup_attribute_array failed\n");
