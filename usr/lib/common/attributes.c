@@ -378,6 +378,80 @@ CK_RV validate_attribute_array(CK_ATTRIBUTE_PTR attrs, CK_ULONG num_attrs)
     return CKR_OK;
 }
 
+/*
+ * Check an attribute array (template) supplied by an application for
+ * attributes that are specified more than once.
+ *
+ * PKCS#11 states that a template specifying two different values for the same
+ * attribute is inconsistent. If such a template would be accepted, different
+ * parts of the code could see different values for the same attribute (e.g.
+ * a validation using the first occurrence, but the object creation using the
+ * last one), which allows to bypass checks.
+ *
+ * Duplicate attributes that specify the same value are accepted.
+ * Attribute array values (e.g. CKA_UNWRAP_TEMPLATE) are checked recursively.
+ *
+ * Returns CKR_TEMPLATE_INCONSISTENT if an attribute type is contained more
+ * than once with different values.
+ */
+CK_RV check_attribute_array_duplicates(CK_ATTRIBUTE_PTR attrs,
+                                       CK_ULONG num_attrs)
+{
+    CK_ULONG i, j;
+    CK_RV rc;
+
+    if (num_attrs == 0)
+        return CKR_OK;
+
+    if (attrs == NULL) {
+        TRACE_ERROR("%s\n", ock_err(ERR_ARGUMENTS_BAD));
+        return CKR_ARGUMENTS_BAD;
+    }
+
+    /*
+     * First validate the structure of all attributes, and check nested
+     * attribute arrays, so that compare_attribute() below can safely compare
+     * all attributes.
+     */
+    for (i = 0; i < num_attrs; i++) {
+        if (attrs[i].ulValueLen > 0 && attrs[i].pValue == NULL) {
+            TRACE_ERROR("%s: element %lu\n",
+                        ock_err(ERR_ATTRIBUTE_VALUE_INVALID), i);
+            return CKR_ATTRIBUTE_VALUE_INVALID;
+        }
+
+        if (is_attribute_attr_array(attrs[i].type) &&
+            attrs[i].ulValueLen > 0) {
+            if (attrs[i].ulValueLen % sizeof(CK_ATTRIBUTE)) {
+                TRACE_ERROR("%s: element %lu\n",
+                            ock_err(ERR_ATTRIBUTE_VALUE_INVALID), i);
+                return CKR_ATTRIBUTE_VALUE_INVALID;
+            }
+            rc = check_attribute_array_duplicates(
+                                (CK_ATTRIBUTE_PTR)attrs[i].pValue,
+                                attrs[i].ulValueLen / sizeof(CK_ATTRIBUTE));
+            if (rc != CKR_OK)
+                return rc;
+        }
+    }
+
+    for (i = 0; i < num_attrs; i++) {
+        for (j = i + 1; j < num_attrs; j++) {
+            if (attrs[i].type != attrs[j].type)
+                continue;
+
+            if (!compare_attribute(&attrs[i], &attrs[j])) {
+                TRACE_ERROR("%s: attribute 0x%lx specified multiple times "
+                            "with different values\n",
+                            ock_err(ERR_TEMPLATE_INCONSISTENT), attrs[i].type);
+                return CKR_TEMPLATE_INCONSISTENT;
+            }
+        }
+    }
+
+    return CKR_OK;
+}
+
 #ifdef DEBUG
 void dump_array_attr(CK_ATTRIBUTE_PTR a)
 {

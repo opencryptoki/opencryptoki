@@ -55,6 +55,9 @@ CK_BBOOL compare_attribute_array(CK_ATTRIBUTE_PTR a1, CK_ULONG a1_len,
 
 CK_RV validate_attribute_array(CK_ATTRIBUTE_PTR attrs, CK_ULONG num_attrs);
 
+CK_RV check_attribute_array_duplicates(CK_ATTRIBUTE_PTR attrs,
+                                       CK_ULONG num_attrs);
+
 #ifdef DEBUG
 /* Debug function: dump one attribute */
 void dump_attr(CK_ATTRIBUTE_PTR a);
