@@ -2334,6 +2334,10 @@ CK_RV icsftok_copy_object(STDLL_TokData_t * tokdata,
 
     CK_ATTRIBUTE_PTR temp_attrs;
 
+    rc = check_attribute_array_duplicates(attrs, attrs_len);
+    if (rc != CKR_OK)
+        return rc;
+
     /* Get session state */
     if (!(session_state = get_session_state(tokdata, session->handle))) {
         TRACE_ERROR("%s\n", ock_err(ERR_SESSION_HANDLE_INVALID));
@@ -2603,6 +2607,10 @@ CK_RV icsftok_create_object(STDLL_TokData_t * tokdata, SESSION * session,
     CK_ULONG send_attrs_len = 0;
     CK_ULONG k;
 
+    rc = check_attribute_array_duplicates(attrs, attrs_len);
+    if (rc != CKR_OK)
+        return rc;
+
     /* Check permissions based on attributes and session */
     rc = check_session_permissions(session, attrs, attrs_len);
     if (rc != CKR_OK)
@@ -2838,6 +2846,14 @@ CK_RV icsftok_generate_key_pair(STDLL_TokData_t * tokdata, SESSION * session,
     CK_ULONG key_type;
     struct icsf_policy_attr pattr = { 0 };
 
+    rc = check_attribute_array_duplicates(pub_attrs, pub_attrs_len);
+    if (rc != CKR_OK)
+        return rc;
+
+    rc = check_attribute_array_duplicates(priv_attrs, priv_attrs_len);
+    if (rc != CKR_OK)
+        return rc;
+
     /* Check and set default attributes based on mech */
     if ((key_type = get_generate_key_type(mech)) == (CK_ULONG)-1) {
         TRACE_ERROR("%s\n", ock_err(ERR_MECHANISM_INVALID));
@@ -2982,6 +2998,10 @@ CK_RV icsftok_generate_key(STDLL_TokData_t * tokdata, SESSION * session,
     CK_ULONG key_type = 0;
     int reason = 0;
     struct icsf_policy_attr pattr = { 0 };
+
+    rc = check_attribute_array_duplicates(attrs, attrs_len);
+    if (rc != CKR_OK)
+        return rc;
 
     /* Check attributes */
     if ((key_type = get_generate_key_type(mech)) == (CK_ULONG)-1) {
@@ -4413,6 +4433,10 @@ CK_RV icsftok_set_attribute_value(STDLL_TokData_t * tokdata,
         {CKA_TOKEN, &is_token, sizeof(is_token)}
         ,
     };
+
+    rc = check_attribute_array_duplicates(pTemplate, ulCount);
+    if (rc != CKR_OK)
+        return rc;
 
     /* Get session state */
     if (!(session_state = get_session_state(tokdata, sess->handle))) {
@@ -6302,6 +6326,10 @@ CK_RV icsftok_unwrap_key(STDLL_TokData_t * tokdata,
     struct icsf_policy_attr pattr = { 0 };
     CK_ATTRIBUTE_PTR cls_attr;
 
+    rc = check_attribute_array_duplicates(attrs, attrs_len);
+    if (rc != CKR_OK)
+        return rc;
+
     /* Check session */
     if (!(session_state = get_session_state(tokdata, session->handle))) {
         TRACE_ERROR("%s\n", ock_err(ERR_SESSION_HANDLE_INVALID));
@@ -6580,6 +6608,10 @@ CK_RV icsftok_derive_key(STDLL_TokData_t * tokdata, SESSION * session,
     int multiple = 0;
     struct icsf_object_mapping *mappings[4] = { NULL, };
     CK_OBJECT_HANDLE *keys[4] = { NULL, };
+
+    rc = check_attribute_array_duplicates(attrs, attrs_len);
+    if (rc != CKR_OK)
+        return rc;
 
     rc = icsf_check_ssl_derive_params(mech);
     if (rc != CKR_OK)
