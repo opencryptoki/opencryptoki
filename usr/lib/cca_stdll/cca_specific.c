@@ -10548,7 +10548,7 @@ static CK_RV ccatok_pqc_generate_keypair(STDLL_TokData_t *tokdata,
     if (return_code != CCA_SUCCESS) {
         TRACE_ERROR("CSNDPKB (QSA KEY TOKEN BUILD) failed. return:%ld,"
                     " reason:%ld\n", return_code, reason_code);
-        if (return_code == 8 && reason_code == 998)
+        if (return_code == 8 && (reason_code == 998 || reason_code == 770))
             return CKR_KEY_SIZE_RANGE;
 
         return CKR_FUNCTION_FAILED;
@@ -10580,7 +10580,7 @@ static CK_RV ccatok_pqc_generate_keypair(STDLL_TokData_t *tokdata,
     if (return_code != CCA_SUCCESS) {
         TRACE_ERROR("CSNDPKG (QSA KEY GENERATE) failed."
                     " return:%ld, reason:%ld\n", return_code, reason_code);
-        if (return_code == 8 && reason_code == 998)
+        if (return_code == 8 && (reason_code == 998 || reason_code == 770))
             return CKR_KEY_SIZE_RANGE;
         return CKR_FUNCTION_FAILED;
     }
@@ -14492,7 +14492,7 @@ static CK_RV import_pqc_privkey(STDLL_TokData_t *tokdata,
         if (return_code != CCA_SUCCESS) {
             TRACE_ERROR("CSNDPKB (QSA KEY TOKEN BUILD) failed. return:%ld,"
                         " reason:%ld\n", return_code, reason_code);
-            if (return_code == 8 && reason_code == 998)
+            if (return_code == 8 && (reason_code == 998 || reason_code == 770))
                 return CKR_KEY_SIZE_RANGE;
             return CKR_FUNCTION_FAILED;
         }
@@ -14518,7 +14518,8 @@ static CK_RV import_pqc_privkey(STDLL_TokData_t *tokdata,
                 TRACE_ERROR("CSNDPKG (QSA KEY RE-GENERATE) failed."
                             " return:%ld, reason:%ld\n",
                             return_code, reason_code);
-                if (return_code == 8 && reason_code == 998)
+                if (return_code == 8 &&
+                    (reason_code == 998 || reason_code == 770))
                     return CKR_KEY_SIZE_RANGE;
                 return CKR_FUNCTION_FAILED;
             }
@@ -14541,6 +14542,9 @@ static CK_RV import_pqc_privkey(STDLL_TokData_t *tokdata,
                 TRACE_ERROR("CSNDPKI (QSA KEY TOKEN IMPORT) failed. "
                             "return:%ld, reason:%ld\n",
                             return_code, reason_code);
+                if (return_code == 8 &&
+                    (reason_code == 998 || reason_code == 770))
+                    return CKR_KEY_SIZE_RANGE;
                 return CKR_FUNCTION_FAILED;
             }
         }
@@ -14892,7 +14896,7 @@ static CK_RV import_pqc_pubkey(STDLL_TokData_t *tokdata,
         if (return_code != CCA_SUCCESS) {
             TRACE_ERROR("CSNDPKB (QSA KEY TOKEN BUILD) failed. return:%ld,"
                         " reason:%ld\n", return_code, reason_code);
-            if (return_code == 8 && reason_code == 998)
+            if (return_code == 8 && (reason_code == 998 || reason_code == 770))
                 return CKR_KEY_SIZE_RANGE;
             return CKR_FUNCTION_FAILED;
         }
